@@ -1,6 +1,6 @@
 import QRCode from "qrcode-svg";
 import { OpenLocationCode } from "open-location-code";
-import { encodeToShortest, Territory } from "mapcode-ts";
+import { densoMapcode } from "./mapcode.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -345,11 +345,8 @@ function getLocationCodes(point) {
         Number(point.lon)
       ),
       mapcode:
-        encodeToShortest(
-          Number(point.lat),
-          Number(point.lon),
-          Territory.JPN
-        )?.getCodeWithTerritory() ?? "算出できません",
+        densoMapcode(Number(point.lat), Number(point.lon)) ??
+        "算出できません",
     };
   } catch {
     return { plusCode: "算出できません", mapcode: "算出できません" };

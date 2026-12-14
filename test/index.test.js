@@ -80,8 +80,11 @@ test("GET /movilink shows Plus Codes and MAPCODEs for vias and destination witho
   assert.equal(points?.length, 2);
   for (const point of points) {
     assert.match(point, /Plus Code: [A-Z0-9]{4,8}\+[A-Z0-9]{2,3}/);
-    assert.match(point, /MAPCODE: JPN [A-Z0-9.]+/);
+    assert.match(point, /MAPCODE: \d+( \d{3}){0,2}\*\d\d/);
   }
+  // DENSO mapcodes (numeric), verified against a reference converter.
+  assert.match(points[0], /MAPCODE: 7 526 821\*10/);
+  assert.match(points[1], /MAPCODE: 7 676 593\*44/);
 
   const target = html.match(/href="(https:\/\/d1vi1on7fqof1y\.cloudfront\.net\/?\?[^\"]+)"/)?.[1];
   assert.ok(target);
@@ -203,4 +206,12 @@ test("GET /movilink shows buttons for each navigation app", async () => {
   assert.match(html, /href="https:\/\/maps\.apple\.com\/directions\?[^"]*">Appleマップで開く/);
   assert.match(html, /href="yjcarnavi:\/\/navi\/select\?[^"]*">Yahoo!カーナビで開く/);
   assert.match(html, /href="carnavitime:\/\/route\?[^"]*">カーナビタイムで開く/);
+});
+
+test("DENSO mapcode matches reference values and rejects points outside Japan", async () => {
+  const { densoMapcode } = await import("../src/mapcode.js");
+  assert.equal(densoMapcode(35.6812, 139.7671), "647 313*83"); // 東京駅
+  assert.equal(densoMapcode(35.7295, 139.7109), "820 140*13"); // 池袋駅
+  assert.equal(densoMapcode(34.985849, 135.758767), "7 526 821*10"); // 京都駅
+  assert.equal(densoMapcode(40, -100), null);
 });
