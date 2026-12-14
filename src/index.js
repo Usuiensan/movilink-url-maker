@@ -13,7 +13,11 @@ export default {
     try {
       if (url.pathname === "/api/movilink" && request.method === "POST") {
         const body = await request.json();
-        return jsonResponse({ url: makePublicUrl(body) });
+        const route = parseBodyRoute(body);
+        return jsonResponse({
+          url: makePublicUrl(route),
+          links: makeAppLinks(route),
+        });
       }
 
       if (
@@ -61,7 +65,7 @@ function parseQueryRoute(searchParams) {
   return { name: routeName, from, points };
 }
 
-function makePublicUrl(body) {
+function parseBodyRoute(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new Error("Request body must be an object");
   }
@@ -98,6 +102,12 @@ function makePublicUrl(body) {
     throw new Error("Too many destinations. Maximum is 10.");
   }
 
+  return { name, from, points };
+}
+
+function makePublicUrl({ name, from, points }) {
+  const vias = points.slice(0, -1);
+  const to = points[points.length - 1];
   const publicUrl = new URL(PUBLIC_URL);
   publicUrl.searchParams.set("name", name);
 
@@ -142,9 +152,119 @@ function makeMovilinkUrl({ name, from, points }) {
   return MOVILINK_BASE + base64;
 }
 
+// External navigation apps. A link is null when the app cannot represent
+// the route (too many via points), so callers never get a silently
+// truncated route.
+function makeAppLinks(route) {
+  return {
+    movilink: makeMovilinkUrl(route),
+    googleMaps: makeGoogleMapsUrl(route),
+    appleMaps: makeAppleMapsUrl(route),
+    yahooCarnavi: makeYahooCarnaviUrl(route),
+    carnavitime: makeCarnavitimeUrl(route),
+  };
+}
+
+function splitRoute({ from, points }) {
+  return { from, vias: points.slice(0, -1), to: points[points.length - 1] };
+}
+
+function coordPair(point) {
+  return `${point.lat},${point.lon}`;
+}
+
+function makeGoogleMapsUrl(route) {
+  const { from, vias, to } = splitRoute(route);
+  const url = new URL("https://www.google.com/maps/dir/");
+  url.searchParams.set("api", "1");
+  url.searchParams.set("travelmode", "driving");
+  if (from) {
+    url.searchParams.set("origin", coordPair(from));
+  }
+  if (vias.length > 0) {
+    url.searchParams.set("waypoints", vias.map(coordPair).join("|"));
+  }
+  url.searchParams.set("destination", coordPair(to));
+  return url.toString();
+}
+
+function makeAppleMapsUrl(route) {
+  const { from, vias, to } = splitRoute(route);
+  const url = new URL("https://maps.apple.com/directions");
+  url.searchParams.set("mode", "driving");
+  if (from) {
+    url.searchParams.set("source", coordPair(from));
+  }
+  for (const via of vias) {
+    url.searchParams.append("waypoint", coordPair(via));
+  }
+  url.searchParams.set("destination", coordPair(to));
+  return url.toString();
+}
+
+// Yahoo!カーナビ official URL scheme:
+// yjcarnavi://navi/select?point=current&point=lat,lon,name&...
+// Points are origin, up to 3 vias, destination (5 points maximum).
+function makeYahooCarnaviUrl(route) {
+  const { from, vias, to } = splitRoute(route);
+  if (vias.length > 3) {
+    return null;
+  }
+  const point = (p) => `${p.lat},${p.lon},${encodeURIComponent(p.name)}`;
+  const parts = [from ? point(from) : "current", ...vias.map(point), point(to)];
+  return `yjcarnavi://navi/select?${parts.map((p) => `point=${p}`).join("&")}`;
+}
+
+// カーナビタイム (undocumented scheme, verified on iOS 2026-12-15):
+// carnavitime://route?datum=wgs84&g_name=..&g_lat=..&g_lon=..
+// Coordinates are milliarcseconds (degrees * 3600000); datum=wgs84 makes
+// the app convert from WGS84 to its internal Tokyo datum. Origin is
+// s_*, vias are via1_* .. via8_*, destination is g_*.
+function makeCarnavitimeUrl(route) {
+  const { from, vias, to } = splitRoute(route);
+  if (vias.length > 8) {
+    return null;
+  }
+  const mas = (value) => Math.round(Number(value) * 3600000);
+  const params = new URLSearchParams({ datum: "wgs84" });
+  const addPoint = (prefix, point) => {
+    params.set(`${prefix}_name`, point.name);
+    params.set(`${prefix}_lat`, String(mas(point.lat)));
+    params.set(`${prefix}_lon`, String(mas(point.lon)));
+  };
+  if (from) {
+    addPoint("s", from);
+  }
+  vias.forEach((via, i) => addPoint(`via${i + 1}`, via));
+  addPoint("g", to);
+  return `carnavitime://route?${params.toString()}`;
+}
+
 function launchPageResponse(route, headOnly = false) {
-  const target = makeMovilinkUrl(route);
+  const links = makeAppLinks(route);
+  const target = links.movilink;
   const qrDataUri = makeQrDataUri(target);
+  const appButtons = [
+    ["moviLinkで開く", links.movilink, null],
+    ["Googleマップで開く", links.googleMaps, null],
+    ["Appleマップで開く", links.appleMaps, null],
+    [
+      "Yahoo!カーナビで開く",
+      links.yahooCarnavi,
+      "Yahoo!カーナビは経由地3か所まで",
+    ],
+    [
+      "カーナビタイムで開く",
+      links.carnavitime,
+      "カーナビタイムは経由地8か所まで",
+    ],
+  ]
+    .map(([label, href, limitNote]) =>
+      href
+        ? `<a class="open" href="${escapeHtml(href)}">${label}</a>`
+        : `<p class="note">${label}（${limitNote}のため、このルートでは開けません）</p>`
+    )
+    .join("\n    ");
   const routeName = escapeHtml(route.name);
   const departure = route.from
     ? escapeHtml(route.from.name)
@@ -163,7 +283,7 @@ function launchPageResponse(route, headOnly = false) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>moviLinkでルートを開く</title>
+  <title>ルートを開く</title>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
     body { margin: 0; padding: 24px; background: Canvas; color: CanvasText; }
@@ -174,21 +294,21 @@ function launchPageResponse(route, headOnly = false) {
     .route li { display: grid; grid-template-columns: 5.5rem 1fr; gap: 8px; padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent); }
     .route span { opacity: .65; }
     .qr { display: block; box-sizing: border-box; width: min(272px, 100%); height: auto; margin: 32px auto; padding: 16px; background: white; }
-    .open { display: block; padding: 14px 18px; border-radius: 10px; text-align: center; text-decoration: none; font-weight: 700; background: ButtonFace; color: ButtonText; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
+    .open { display: block; margin: 12px 0; padding: 14px 18px; border-radius: 10px; text-align: center; text-decoration: none; font-weight: 700; background: ButtonFace; color: ButtonText; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
     .note { margin-top: 16px; font-size: .9rem; opacity: .7; line-height: 1.5; }
   </style>
 </head>
 <body>
   <main>
-    <h1>moviLinkでルートを開く</h1>
+    <h1>ルートを開く</h1>
     <p class="route-name">${routeName}</p>
     <ul class="route">
       <li><span>出発地</span><strong>${departure}</strong></li>
       ${pointItems}
     </ul>
+    ${appButtons}
     <img class="qr" src="${qrDataUri}" alt="moviLink URIのQRコード" width="240" height="240">
-    <a class="open" href="${escapeHtml(target)}">moviLinkで開く</a>
-    <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。moviLinkがインストールされた端末で利用してください。</p>
+    <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>
   </main>
 </body>
 </html>`;

@@ -101,3 +101,106 @@ test("GET /movilink still returns a moviLink URL when a Japan MAPCODE is unavail
   assert.match(html, /MAPCODE: 算出できません/);
   assert.match(html, /href="https:\/\/d1vi1on7fqof1y\.cloudfront\.net\//);
 });
+
+test("POST /api/movilink also returns links for other navigation apps", async () => {
+  const response = await worker.fetch(
+    new Request("https://go.usuiensan.dev/api/movilink", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "テスト",
+        from: { lat: 35.6896, lon: 139.7006, name: "新宿駅" },
+        via: [{ lat: 35.7295, lon: 139.7109, name: "池袋駅" }],
+        to: { lat: 35.6812, lon: 139.7671, name: "東京駅" },
+      }),
+    })
+  );
+
+  assert.equal(response.status, 200);
+  const { links } = await response.json();
+
+  const google = new URL(links.googleMaps);
+  assert.equal(google.origin + google.pathname, "https://www.google.com/maps/dir/");
+  assert.equal(google.searchParams.get("origin"), "35.6896,139.7006");
+  assert.equal(google.searchParams.get("waypoints"), "35.7295,139.7109");
+  assert.equal(google.searchParams.get("destination"), "35.6812,139.7671");
+  assert.equal(google.searchParams.get("travelmode"), "driving");
+
+  const apple = new URL(links.appleMaps);
+  assert.equal(apple.origin + apple.pathname, "https://maps.apple.com/directions");
+  assert.equal(apple.searchParams.get("source"), "35.6896,139.7006");
+  assert.deepEqual(apple.searchParams.getAll("waypoint"), ["35.7295,139.7109"]);
+  assert.equal(apple.searchParams.get("destination"), "35.6812,139.7671");
+
+  assert.equal(
+    links.yahooCarnavi,
+    "yjcarnavi://navi/select?point=35.6896,139.7006,%E6%96%B0%E5%AE%BF%E9%A7%85" +
+      "&point=35.7295,139.7109,%E6%B1%A0%E8%A2%8B%E9%A7%85" +
+      "&point=35.6812,139.7671,%E6%9D%B1%E4%BA%AC%E9%A7%85"
+  );
+
+  const carnavi = new URL(links.carnavitime);
+  assert.equal(carnavi.protocol, "carnavitime:");
+  assert.equal(carnavi.hostname, "route");
+  assert.equal(carnavi.searchParams.get("datum"), "wgs84");
+  assert.equal(carnavi.searchParams.get("s_name"), "新宿駅");
+  assert.equal(carnavi.searchParams.get("s_lat"), "128482560");
+  assert.equal(carnavi.searchParams.get("via1_name"), "池袋駅");
+  assert.equal(carnavi.searchParams.get("via1_lat"), "128626200");
+  assert.equal(carnavi.searchParams.get("via1_lon"), "502959240");
+  assert.equal(carnavi.searchParams.get("g_name"), "東京駅");
+  assert.equal(carnavi.searchParams.get("g_lat"), "128452320");
+  assert.equal(carnavi.searchParams.get("g_lon"), "503161560");
+
+  assert.match(links.movilink, /^https:\/\/d1vi1on7fqof1y\.cloudfront\.net\/\?/);
+});
+
+test("app links omit origin for current location and respect via limits", async () => {
+  const via = (i) => ({ lat: 35 + i / 100, lon: 139, name: `経由${i}` });
+  const post = (vias) =>
+    worker.fetch(
+      new Request("https://go.usuiensan.dev/api/movilink", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "テスト",
+          from: null,
+          via: vias,
+          to: { lat: 35.6812, lon: 139.7671, name: "東京駅" },
+        }),
+      })
+    );
+
+  const current = await (await post([])).json();
+  assert.equal(new URL(current.links.googleMaps).searchParams.get("origin"), null);
+  assert.equal(new URL(current.links.appleMaps).searchParams.get("source"), null);
+  assert.match(current.links.yahooCarnavi, /^yjcarnavi:\/\/navi\/select\?point=current&/);
+  assert.equal(new URL(current.links.carnavitime).searchParams.get("s_lat"), null);
+
+  const fourVias = await (await post([1, 2, 3, 4].map(via))).json();
+  assert.equal(fourVias.links.yahooCarnavi, null);
+  assert.ok(fourVias.links.carnavitime);
+
+  const nineVias = await (
+    await post([1, 2, 3, 4, 5, 6, 7, 8, 9].map(via))
+  ).json();
+  assert.equal(nineVias.links.yahooCarnavi, null);
+  assert.equal(nineVias.links.carnavitime, null);
+  assert.ok(nineVias.links.googleMaps);
+  assert.ok(nineVias.links.appleMaps);
+});
+
+test("GET /movilink shows buttons for each navigation app", async () => {
+  const response = await worker.fetch(
+    new Request(
+      "https://go.usuiensan.dev/movilink?name=test&via=35.7295,139.7109,池袋駅&to=35.6812,139.7671,東京駅"
+    )
+  );
+
+  const html = await response.text();
+  assert.match(html, /moviLinkで開く/);
+  assert.match(html, /href="https:\/\/www\.google\.com\/maps\/dir\/\?[^"]*">Googleマップで開く/);
+  assert.match(html, /href="https:\/\/maps\.apple\.com\/directions\?[^"]*">Appleマップで開く/);
+  assert.match(html, /href="yjcarnavi:\/\/navi\/select\?[^"]*">Yahoo!カーナビで開く/);
+  assert.match(html, /href="carnavitime:\/\/route\?[^"]*">カーナビタイムで開く/);
+});

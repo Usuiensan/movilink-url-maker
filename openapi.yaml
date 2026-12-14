@@ -28,6 +28,23 @@ paths:
                   url:
                     type: string
                     format: uri
+                    description: Relay page with a button per navigation app.
+                  links:
+                    type: object
+                    description: Direct deep link per app. Null when the app cannot represent the route (Yahoo!カーナビ max 3 vias, カーナビタイム max 8 vias).
+                    properties:
+                      movilink:
+                        type: string
+                      googleMaps:
+                        type: string
+                        format: uri
+                      appleMaps:
+                        type: string
+                        format: uri
+                      yahooCarnavi:
+                        type: ["string", "null"]
+                      carnavitime:
+                        type: ["string", "null"]
         "400":
           description: Invalid route parameters
 components:

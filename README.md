@@ -2,8 +2,8 @@
 
 Cloudflare Worker for browser and GPT Action use.
 
-- `GET /movilink`: human-facing relay page with a direct moviLink URI and QR code.
-- `POST /api/movilink`: accepts structured JSON and returns `{ "url": "..." }`.
+- `GET /movilink`: human-facing relay page with buttons for moviLink, Google Maps, Apple Maps, Yahoo!カーナビ and カーナビタイム, plus a moviLink QR code.
+- `POST /api/movilink`: accepts structured JSON and returns `{ "url": "...", "links": { ... } }`. `links` holds a direct deep link per app (`movilink`, `googleMaps`, `appleMaps`, `yahooCarnavi`, `carnavitime`); an app that cannot represent the route (Yahoo!カーナビ: max 3 vias, カーナビタイム: max 8 vias) is `null` instead of a truncated route.
 
 The GPT Action schema is in [`openapi.yaml`](./openapi.yaml).
 
