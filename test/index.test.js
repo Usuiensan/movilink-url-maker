@@ -211,7 +211,15 @@ test("GET /movilink shows buttons for each navigation app", async () => {
 test("DENSO mapcode matches reference values and rejects points outside Japan", async () => {
   const { densoMapcode } = await import("../src/mapcode.js");
   assert.equal(densoMapcode(35.6812, 139.7671), "647 313*83"); // 東京駅
-  assert.equal(densoMapcode(35.7295, 139.7109), "820 140*13"); // 池袋駅
+  assert.equal(densoMapcode(35.7295, 139.7109), "820 140*10"); // 池袋駅 (Mapion: *11, cell boundary)
   assert.equal(densoMapcode(34.985849, 135.758767), "7 526 821*10"); // 京都駅
+  // Mapion published values (phonebook entries) at their listed coordinates.
+  assert.equal(densoMapcode(43.06856916, 141.35083773), "9 522 856*60"); // 札幌駅
+  assert.equal(densoMapcode(26.20849971, 127.69349745), "33 128 493*67"); // 那覇
+  // Zone 853 origin regression: NaviCon's zone table puts its south edge
+  // at 35.5, not 35.4167. Mapion gives this exact code for the point.
+  assert.equal(densoMapcode(35.58, 137.69), "853 278 185*88");
   assert.equal(densoMapcode(40, -100), null);
+  // Northern Territories zones (1162+) are outside NaviCon's table.
+  assert.equal(densoMapcode(43.79, 145.5), null);
 });

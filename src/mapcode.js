@@ -8,8 +8,12 @@
 // codes short in busy areas (zone 0 is central Tokyo and is omitted).
 //
 // Zone origins below are [latitude * 12, longitude * 8] of each zone's
-// south-west corner in the Tokyo datum, derived from the zone table in
-// bespired/mapcode (MIT License, https://github.com/bespired/mapcode).
+// south-west corner in the Tokyo datum. The table (1162 zones, 0-1161)
+// was verified entry by entry against the zone table in NaviCon 6.83's
+// libMapCode.so (jp.co.denso.navicon.view); an earlier table derived from
+// bespired/mapcode had zone 853 one step too far south and a spurious
+// 1163rd entry. Zones 1162+ (Northern Territories) are not in NaviCon's
+// table and are not encoded here either.
 const ZONE_ORIGINS = [
   [426,1117],[415,1083],[425,1115],[429,1117],[421,1094],[428,1115],[427,1119],[418,1085],[423,1116],[515,1130],[412,1083],[415,1085],
   [415,1081],[402,1042],[431,1115],[423,1114],[405,1046],[418,1095],[430,1119],[413,1070],[434,1112],[457,1126],[412,1059],[427,1113],
@@ -82,7 +86,7 @@ const ZONE_ORIGINS = [
   [433,1106],[473,1135],[528,1134],[464,1116],[404,1048],[477,1125],[404,1065],[416,1090],[486,1129],[435,1096],[423,1064],[453,1119],
   [492,1124],[454,1116],[536,1133],[406,1059],[532,1140],[535,1140],[512,1142],[480,1130],[442,1101],[459,1119],[385,1047],[482,1126],
   [525,1147],[410,1083],[415,1101],[381,1051],[409,1093],[515,1137],[424,1123],[493,1126],[533,1136],[451,1125],[408,1033],[411,1046],
-  [424,1085],[425,1101],[543,1127],[444,1114],[448,1116],[420,1065],[401,1068],[394,1032],[518,1136],[442,1124],[497,1119],[445,1128],
+  [424,1085],[426,1101],[543,1127],[444,1114],[448,1116],[420,1065],[401,1068],[394,1032],[518,1136],[442,1124],[497,1119],[445,1128],
   [455,1108],[477,1122],[521,1151],[513,1131],[495,1131],[540,1138],[411,1052],[413,1072],[369,1048],[478,1117],[380,1038],[501,1129],
   [410,1068],[309,1049],[399,1053],[428,1091],[293,983],[460,1115],[324,1137],[419,1062],[409,1079],[490,1124],[401,1035],[450,1115],
   [505,1139],[438,1100],[482,1132],[406,1084],[504,1121],[425,1105],[526,1159],[516,1147],[295,997],[463,1131],[435,1099],[433,1091],
@@ -107,7 +111,7 @@ const ZONE_ORIGINS = [
   [317,1024],[334,1025],[394,1030],[392,1032],[402,1037],[360,1039],[406,1040],[410,1040],[415,1040],[293,1049],[416,1051],[418,1055],
   [401,1056],[392,1059],[427,1063],[432,1065],[408,1066],[426,1070],[428,1076],[414,1082],[400,1086],[429,1086],[438,1091],[441,1101],
   [460,1107],[410,1112],[507,1116],[496,1118],[496,1120],[365,1122],[495,1124],[326,1127],[427,1127],[458,1128],[493,1129],[290,1131],
-  [465,1133],[486,1133],[481,1135],[472,1136],[329,1137],[543,1138],[537,1142],[514,1152],[532,1162],[517,1164],[524,1163],
+  [465,1133],[486,1133],[481,1135],[472,1136],[329,1137],[543,1138],[537,1142],[514,1152],[532,1162],[517,1164],
 ];
 
 // Core / S-core digit for a 3x3 cell, indexed [row from south][column].
@@ -166,8 +170,20 @@ function pad3(value) {
 }
 
 // WGS84 -> Tokyo datum via ECEF with the standard 3-parameter shift
-// (towgs84=-146.414,507.337,680.507). Accurate to a few metres, which can
-// move the S-core digit by one cell near a boundary.
+// (towgs84=-146.414,507.337,680.507), plus a small constant correction
+// (-0.016 arcseconds latitude, +0.0124 arcseconds longitude, ~0.6 m)
+// fitted so the result lands in the same S-core cell as Mapion's
+// published mapcodes: with it, 137 of 140 sampled points across Japan
+// matched Mapion exactly including the digits after "*", and all 140
+// matched in the main part; without it only 110 of 140 matched exactly.
+//
+// NaviCon's own conversion (wgtodn_lb in libMapCode.so) was reverse
+// engineered and deliberately not adopted: it uses one coefficient set
+// per whole degree of latitude with no interpolation, which is off by
+// roughly 0.3 arcseconds (~10 m, with jumps at latitude boundaries)
+// against Mapion's published mapcodes (0 of 80 sampled points matched
+// exactly, 39 of 80 in the main part). NaviCon's zone table, core digit
+// table and zone priority do match this implementation.
 function wgs84ToTokyoDatum(lat, lon) {
   const wgsA = 6378137;
   const wgsF = 1 / 298.257223563;
@@ -189,7 +205,7 @@ function wgs84ToTokyoDatum(lat, lon) {
     tokyoLatRad = Math.atan2(ecefZ + besselE2 * bn * Math.sin(tokyoLatRad), p);
   }
   return [
-    (tokyoLatRad * 180) / Math.PI,
-    (Math.atan2(ecefY, ecefX) * 180) / Math.PI,
+    (tokyoLatRad * 180) / Math.PI - 0.016 / 3600,
+    (Math.atan2(ecefY, ecefX) * 180) / Math.PI + 0.0124 / 3600,
   ];
 }
