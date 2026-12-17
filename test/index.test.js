@@ -223,3 +223,14 @@ test("DENSO mapcode matches reference values and rejects points outside Japan", 
   // Northern Territories zones (1162+) are outside NaviCon's table.
   assert.equal(densoMapcode(43.79, 145.5), null);
 });
+
+test("GET /mapcode-grid serves the grid viewer page", async () => {
+  const response = await worker.fetch(
+    new Request("https://go.usuiensan.dev/mapcode-grid")
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/html/);
+  const html = await response.text();
+  assert.match(html, /マップコード/);
+  assert.match(html, /Plus Code/);
+});

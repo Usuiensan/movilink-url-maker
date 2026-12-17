@@ -1,6 +1,7 @@
 import QRCode from "qrcode-svg";
 import { OpenLocationCode } from "open-location-code";
 import { densoMapcode } from "./mapcode.js";
+import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -18,6 +19,13 @@ export default {
           url: makePublicUrl(route),
           links: makeAppLinks(route),
         });
+      }
+
+      if (
+        url.pathname === "/mapcode-grid" &&
+        (request.method === "GET" || request.method === "HEAD")
+      ) {
+        return mapcodeGridResponse(request.method === "HEAD");
       }
 
       if (
@@ -40,6 +48,22 @@ export default {
     }
   },
 };
+
+function mapcodeGridResponse(headOnly = false) {
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-cache",
+    "Content-Security-Policy":
+      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Content-Type-Options": "nosniff",
+  };
+
+  return new Response(headOnly ? null : MAPCODE_GRID_HTML, {
+    status: 200,
+    headers,
+  });
+}
 
 function parseQueryRoute(searchParams) {
   const routeName = cleanName(
