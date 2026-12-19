@@ -312,3 +312,37 @@ test("GET /mapcode-grid has Google Maps and moviLink URL copy buttons", async ()
   assert.match(html, /https:\/\/go\.usuiensan\.dev\/route\?name=/);
   assert.match(html, /https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
 });
+
+test("GET /route replaces 目的地 with the nearest address and keeps MAPCODE on one line", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    address: { road: "新横浜通り", neighbourhood: "浅間町一丁目", quarter: "岡野", suburb: "西区", city: "横浜市" },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const response = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/route?name=目的地&to=2178528_75,目的地"
+    ));
+    const html = await response.text();
+    assert.match(html, /横浜市西区浅間町一丁目/);
+    assert.doesNotMatch(html, /<strong>目的地<\/strong>/);
+    assert.match(html, /MAPCODE: 2 178 528\*75/);
+    assert.match(html, /\.route small \{[^}]*white-space: nowrap/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GET /api/reverse returns the composed address name", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    address: { neighbourhood: "丸の内一丁目", quarter: "丸の内", city: "千代田区", house_number: "1-1" },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const response = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/reverse?lat=35.6812&lon=139.7671"
+    ));
+    assert.deepEqual(await response.json(), { name: "千代田区丸の内一丁目1-1" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

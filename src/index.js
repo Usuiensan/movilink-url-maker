@@ -28,6 +28,15 @@ export default {
         return mapcodeGridResponse(request.method === "HEAD");
       }
 
+      if (url.pathname === "/api/reverse" && request.method === "GET") {
+        const lat = Number(url.searchParams.get("lat"));
+        const lon = Number(url.searchParams.get("lon"));
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+          return jsonResponse({ error: "lat and lon are required" }, 400);
+        }
+        return jsonResponse({ name: await reverseName(lat, lon) });
+      }
+
       if (
         (url.pathname !== "/movilink" && url.pathname !== "/route") ||
         (request.method !== "GET" && request.method !== "HEAD")
@@ -36,6 +45,7 @@ export default {
       }
 
       const route = parseQueryRoute(url.searchParams);
+      await resolvePlaceholderNames(route);
       return launchPageResponse(route, request.method === "HEAD");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Invalid route";
@@ -320,6 +330,7 @@ function launchPageResponse(route, headOnly = false) {
     .route { margin: 0 0 24px; padding: 0; list-style: none; }
     .route li { display: grid; grid-template-columns: 5.5rem 1fr; gap: 8px; padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent); }
     .route span { opacity: .65; }
+    .route small { grid-column: 2; white-space: nowrap; opacity: .8; }
     .qr { display: block; box-sizing: border-box; width: min(272px, 100%); height: auto; margin: 32px auto; padding: 16px; background: white; }
     .open { display: block; margin: 12px 0; padding: 14px 18px; border-radius: 10px; text-align: center; text-decoration: none; font-weight: 700; background: ButtonFace; color: ButtonText; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
     .note { margin-top: 16px; font-size: .9rem; opacity: .7; line-height: 1.5; }
@@ -445,6 +456,76 @@ function validatePoint(latValue, lonValue, nameValue) {
   }
 
   return { lat: String(lat), lon: String(lon), name };
+}
+
+
+// Default point names ("目的地" or a bare mapcode) are replaced with
+// the nearest address, taxi-meter style: municipality + town/chome
+// (+ house number when known), falling back to a road name.
+// Source is OpenStreetMap Nominatim (no API key; the taxi app's ORS
+// key cannot be embedded in this Worker). Results are cached per
+// ~100m cell, and any failure keeps the placeholder name.
+const reverseNameCache = new Map();
+
+function isPlaceholderName(name) {
+  return name === "目的地" || /^[0-9]+( [0-9]{3}){0,2}\*[0-9]{2}$/.test(name);
+}
+
+async function resolvePlaceholderNames(route) {
+  const points = [...(route.from ? [route.from] : []), ...route.points];
+  await Promise.all(points.map(async (point) => {
+    if (!isPlaceholderName(point.name)) return;
+    const name = await reverseName(Number(point.lat), Number(point.lon));
+    if (name) {
+      if (route.name === point.name) route.name = name;
+      point.name = name;
+    }
+  }));
+}
+
+async function reverseName(lat, lon) {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  if (reverseNameCache.has(key)) return reverseNameCache.get(key);
+  let name = null;
+  try {
+    const url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
+      `&lat=${lat}&lon=${lon}&zoom=18&accept-language=ja`;
+    const response = await fetch(url, {
+      headers: { "User-Agent": "go.usuiensan.dev route naming (personal)" },
+      signal: AbortSignal.timeout(5000),
+      cf: { cacheTtl: 86400, cacheEverything: true },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      name = composeAddressName(data.address || {});
+    }
+  } catch {
+    name = null;
+  }
+  if (name) reverseNameCache.set(key, name);
+  return name;
+}
+
+function composeAddressName(address) {
+  const jp = (v) => (typeof v === "string" && /[\u3040-\u30ff\u3400-\u9fff]/.test(v) ? v.trim() : null);
+  const city = jp(address.city) || jp(address.town) || jp(address.village) || jp(address.county);
+  const ward = jp(address.suburb);
+  const neighbourhood = jp(address.neighbourhood);
+  const quarter = jp(address.quarter);
+  const town = neighbourhood || quarter;
+  const road = jp(address.road);
+  const roadName = road && /(通り|街道|国道|県道|府道|都道|環七|バイパス)$/.test(road) ? road : null;
+  const house = typeof address.house_number === "string" ? address.house_number.trim() : null;
+
+  const parts = [];
+  if (city) parts.push(city);
+  if (ward && ward !== city && !(city && city.includes(ward))) parts.push(ward);
+  if (town && !parts.some((p) => p.includes(town))) parts.push(town);
+  let name = parts.join("");
+  if (name && house) name += house;
+  if (!name && roadName) name = roadName;
+  else if (name && !town && roadName) name += roadName;
+  return name || null;
 }
 
 function cleanName(value) {
