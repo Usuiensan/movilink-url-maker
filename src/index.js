@@ -1,11 +1,11 @@
 import QRCode from "qrcode-svg";
 import { OpenLocationCode } from "open-location-code";
-import { densoMapcode } from "./mapcode.js";
+import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode.js";
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
-const PUBLIC_URL = "https://go.usuiensan.dev/movilink";
+const PUBLIC_URL = "https://go.usuiensan.dev/route";
 
 export default {
   async fetch(request) {
@@ -29,7 +29,7 @@ export default {
       }
 
       if (
-        url.pathname !== "/movilink" ||
+        (url.pathname !== "/movilink" && url.pathname !== "/route") ||
         (request.method !== "GET" && request.method !== "HEAD")
       ) {
         return new Response("Not Found", { status: 404 });
@@ -66,9 +66,6 @@ function mapcodeGridResponse(headOnly = false) {
 }
 
 function parseQueryRoute(searchParams) {
-  const routeName = cleanName(
-    searchParams.get("name") || "ChatGPT Route"
-  );
   const fromRaw = searchParams.get("from");
   const viaRaw = searchParams.getAll("via");
   const toRaw = searchParams.get("to");
@@ -77,15 +74,16 @@ function parseQueryRoute(searchParams) {
     throw new Error('Missing "to" parameter');
   }
 
-  const from = fromRaw ? parsePoint(fromRaw) : null;
-  const vias = viaRaw.map(parsePoint);
-  const to = parsePoint(toRaw);
+  const from = fromRaw ? parseRoutePoint(fromRaw) : null;
+  const vias = viaRaw.map(parseRoutePoint);
+  const to = parseRoutePoint(toRaw);
   const points = [...vias, to];
 
   if (points.length > 10) {
     throw new Error("Too many destinations. Maximum is 10.");
   }
 
+  const routeName = cleanName(searchParams.get("name") || to.name);
   return { name: routeName, from, points };
 }
 
@@ -129,32 +127,37 @@ function parseBodyRoute(body) {
   return { name, from, points };
 }
 
+// Short public form, e.g.
+//   https://go.usuiensan.dev/route?name=ロピア小田原高田店&to=57413872_65,ロピア小田原高田店
+// Points inside a mapcode zone are written as the compact mapcode
+// ("*" becomes "_", spaces dropped); other points keep lat,lon.
+// Names are left unencoded so the URL stays readable when copied;
+// only characters that would break the query are fullwidth-ified by
+// cleanName, and spaces become "+".
 function makePublicUrl({ name, from, points }) {
   const vias = points.slice(0, -1);
   const to = points[points.length - 1];
-  const publicUrl = new URL(PUBLIC_URL);
-  publicUrl.searchParams.set("name", name);
+  const parts = [`name=${urlName(name)}`];
 
   if (from) {
-    publicUrl.searchParams.set(
-      "from",
-      `${from.lat},${from.lon},${from.name}`
-    );
+    parts.push(`from=${pointParam(from)}`);
   }
-
   for (const point of vias) {
-    publicUrl.searchParams.append(
-      "via",
-      `${point.lat},${point.lon},${point.name}`
-    );
+    parts.push(`via=${pointParam(point)}`);
   }
+  parts.push(`to=${pointParam(to)}`);
 
-  publicUrl.searchParams.set(
-    "to",
-    `${to.lat},${to.lon},${to.name}`
-  );
+  return `${PUBLIC_URL}?${parts.join("&")}`;
+}
 
-  return publicUrl.toString();
+function urlName(name) {
+  return cleanName(name).replaceAll(" ", "+");
+}
+
+function pointParam(point) {
+  const compact = densoMapcodeCompact(Number(point.lat), Number(point.lon));
+  const head = compact ?? `${point.lat},${point.lon}`;
+  return `${head},${urlName(point.name)}`;
 }
 
 function makeMovilinkUrl({ name, from, points }) {
@@ -377,18 +380,38 @@ function getLocationCodes(point) {
   }
 }
 
-function parsePoint(value) {
-  const fields = value.split(",");
+// A route point in a query parameter, in any of these forms:
+//   57413872_65,ロピア小田原高田店   compact mapcode ("_" for "*")
+//   57 413 872*65,ロピア小田原高田店 spaced mapcode
+//   647313_83,東京駅                 zone 0 omitted
+//   35.287719,139.188988,ロピア小田原高田店  coordinates
+// The name may be omitted, in which case the mapcode (or "目的地")
+// is used. Names may contain commas.
+function parseRoutePoint(value) {
+  const trimmed = String(value).trim();
 
-  if (fields.length < 3) {
-    throw new Error(
-      `Point must be latitude,longitude,name: ${value}`
+  const coord = trimmed.match(
+    /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*([\s\S]*))?$/
+  );
+  if (coord) {
+    return validatePoint(coord[1], coord[2], coord[3]?.trim() || "目的地");
+  }
+
+  const comma = trimmed.indexOf(",");
+  const codePart = comma < 0 ? trimmed : trimmed.slice(0, comma).trim();
+  const namePart = comma < 0 ? "" : trimmed.slice(comma + 1).trim();
+  const decoded = decodeDensoMapcode(codePart);
+  if (decoded) {
+    return validatePoint(
+      decoded.lat.toFixed(6),
+      decoded.lon.toFixed(6),
+      namePart || decoded.code
     );
   }
 
-  const lat = Number(fields.shift());
-  const lon = Number(fields.shift());
-  return validatePoint(lat, lon, fields.join(","));
+  throw new Error(
+    `Point must be mapcode,name or latitude,longitude,name: ${value}`
+  );
 }
 
 function parsePointObject(point) {
@@ -428,7 +451,11 @@ function cleanName(value) {
   return String(value)
     .trim()
     .replaceAll("&", "＆")
-    .replaceAll("=", "＝");
+    .replaceAll("=", "＝")
+    .replaceAll("#", "＃")
+    .replaceAll("?", "？")
+    .replaceAll("+", "＋")
+    .replaceAll("%", "％");
 }
 
 function utf8ToBase64(value) {

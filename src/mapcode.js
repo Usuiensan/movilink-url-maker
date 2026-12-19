@@ -159,6 +159,161 @@ export function densoMapcode(lat, lon) {
   return `${zone} ${pad3(block)} ${pad3(unit)}${tail}`;
 }
 
+// Inverse of CORE_DIGITS: digit -> [row from south, column].
+const CORE_POS = {};
+CORE_DIGITS.forEach((row, r) => row.forEach((d, c) => (CORE_POS[d] = [r, c])));
+
+// Decode a DENSO mapcode to the centre of its cell (WGS84).
+//
+// Accepted forms:
+//   "57 413 872*65" / "57 413 872_65"   spaced, "*" or "_" before the tail
+//   "647 313*83"                        zone 0 omitted
+//   "57413872_65"                       compact: zone + block(3) + unit(3)
+//   "647313_83"                         compact zone 0: block(3) + unit(3)
+//   "57413872" is rejected as ambiguous (it could also be 574 138*72);
+//   a bare digit string is only accepted when exactly one segmentation
+//   is valid. The tail (core, S-core) may be 1 digit or omitted in the
+//   spaced form; the centre of the coarser cell is returned then.
+//
+// Returns { lat, lon, zone, block, unit, core, score, code, compact }
+// or null when the input is not a valid mapcode.
+export function decodeDensoMapcode(input) {
+  const parsed = parseMapcodeParts(String(input).trim());
+  if (!parsed) {
+    return null;
+  }
+  const { zone, block, unit, core, score } = parsed;
+  const [originLat12, originLon8] = ZONE_ORIGINS[zone];
+  let y = Math.floor(block / 30) * 30 + Math.floor(unit / 30) + 0.5;
+  let x = (block % 30) * 30 + (unit % 30) + 0.5;
+  if (core !== null) {
+    const [r, c] = CORE_POS[core];
+    y = Math.floor(y) + (r + 0.5) / 3;
+    x = Math.floor(x) + (c + 0.5) / 3;
+    if (score !== null) {
+      const [r2, c2] = CORE_POS[score];
+      y = Math.floor(y) + (r * 3 + r2 + 0.5) / 9;
+      x = Math.floor(x) + (c * 3 + c2 + 0.5) / 9;
+    }
+  }
+  const [lat, lon] = tokyoDatumToWgs84(
+    originLat12 / 12 + y / 3600,
+    originLon8 / 8 + x / 3600
+  );
+  const tail =
+    core === null ? "" : `*${core}${score === null ? "" : score}`;
+  const code =
+    zone === 0
+      ? `${pad3(block)} ${pad3(unit)}${tail}`
+      : `${zone} ${pad3(block)} ${pad3(unit)}${tail}`;
+  const compact =
+    `${zone === 0 ? "" : zone}${pad3(block)}${pad3(unit)}` +
+    (core === null ? "" : `_${core}${score === null ? "" : score}`);
+  return { lat, lon, zone, block, unit, core, score, code, compact };
+}
+
+// Compact URL form of a point's mapcode, e.g. "57413872_65" for
+// "57 413 872*65" and "647313_83" for zone 0's "647 313*83".
+// Null when the point is outside every zone.
+export function densoMapcodeCompact(lat, lon) {
+  const code = densoMapcode(lat, lon);
+  if (!code) {
+    return null;
+  }
+  const decoded = decodeDensoMapcode(code);
+  return decoded ? decoded.compact : null;
+}
+
+function validParts(zone, block, unit) {
+  return (
+    Number.isInteger(zone) && zone >= 0 && zone < ZONE_ORIGINS.length &&
+    Number.isInteger(block) && block >= 0 && block <= 899 &&
+    Number.isInteger(unit) && unit >= 0 && unit <= 899
+  );
+}
+
+function parseMapcodeParts(s) {
+  // Spaced form: [zone] block unit, or block unit (zone 0), or unit only.
+  let m = s.match(/^(?:(\d+)\s+)?(\d{1,3})(?:\s+(\d{1,3}))?(?:[*_](\d)(\d)?)?$/);
+  if (m && (s.includes(" ") || s.includes("*") || s.includes("_"))) {
+    let zone, block, unit;
+    if (m[3] !== undefined) {
+      zone = +m[1]; block = +m[2]; unit = +m[3];
+    } else if (m[1] !== undefined) {
+      zone = 0; block = +m[1]; unit = +m[2];
+    } else {
+      zone = 0; block = 0; unit = +m[2];
+    }
+    if (!validParts(zone, block, unit)) return null;
+    return {
+      zone, block, unit,
+      core: m[4] === undefined ? null : +m[4],
+      score: m[5] === undefined ? null : +m[5],
+    };
+  }
+
+  // Compact form with a tail separator: digits "_" core [S-core].
+  // The separator fixes the segmentation: 6 main digits are zone 0
+  // block+unit, 7-10 are zone (1-4 digits, no leading zero) + block + unit.
+  m = s.match(/^(\d+)[*_](\d)(\d)?$/);
+  if (m) {
+    const digits = m[1];
+    let zone, block, unit;
+    if (digits.length <= 3) {
+      zone = 0; block = 0; unit = +digits;
+    } else if (digits.length <= 6) {
+      // Zone 0 with an unpadded block, as the encoder prints it
+      // ("647 313" -> "647313", "12 034" -> "12034").
+      zone = 0;
+      block = +digits.slice(0, -3);
+      unit = +digits.slice(-3);
+    } else if (digits.length <= 10 && digits[0] !== "0") {
+      zone = +digits.slice(0, -6);
+      block = +digits.slice(-6, -3);
+      unit = +digits.slice(-3);
+    } else {
+      return null;
+    }
+    if (!validParts(zone, block, unit)) return null;
+    return {
+      zone, block, unit,
+      core: +m[2],
+      score: m[3] === undefined ? null : +m[3],
+    };
+  }
+
+  // Bare digits without a tail: accept only an unambiguous segmentation
+  // (same candidate set as the grid page's mapcodeSegmentations).
+  if (/^\d+$/.test(s)) {
+    const candidates = [];
+    const add = (zone, block, unit, core, score) => {
+      if (!validParts(zone, block, unit)) return;
+      const key = [zone, block, unit, core, score].join("/");
+      if (!candidates.some((c) => c.key === key)) {
+        candidates.push({ key, zone, block, unit, core, score });
+      }
+    };
+    if (s.length === 6) add(0, +s.slice(0, 3), +s.slice(3), null, null);
+    if (s.length === 7) add(0, +s.slice(0, 3), +s.slice(3, 6), +s[6], null);
+    if (s.length === 8) add(0, +s.slice(0, 3), +s.slice(3, 6), +s[6], +s[7]);
+    for (const extra of [0, 1, 2]) {
+      const zl = s.length - 6 - extra;
+      if (zl < 1 || zl > 4 || s[0] === "0") continue;
+      const rest = s.slice(zl);
+      add(
+        +s.slice(0, zl), +rest.slice(0, 3), +rest.slice(3, 6),
+        extra >= 1 ? +rest[6] : null,
+        extra >= 2 ? +rest[7] : null
+      );
+    }
+    if (candidates.length === 1) {
+      const { zone, block, unit, core, score } = candidates[0];
+      return { zone, block, unit, core, score };
+    }
+  }
+  return null;
+}
+
 function coreDigit(fracY, fracX) {
   const row = Math.min(2, Math.floor(fracY * 3));
   const col = Math.min(2, Math.floor(fracX * 3));
@@ -208,4 +363,31 @@ function wgs84ToTokyoDatum(lat, lon) {
     (tokyoLatRad * 180) / Math.PI - 0.016 / 3600,
     (Math.atan2(ecefY, ecefX) * 180) / Math.PI + 0.0124 / 3600,
   ];
+}
+
+// Inverse of wgs84ToTokyoDatum, including undoing the Mapion correction,
+// so decode(encode(point)) returns the centre of the point's S-core cell.
+function tokyoDatumToWgs84(lat, lon) {
+  lat += 0.016 / 3600;
+  lon -= 0.0124 / 3600;
+  const besselA = 6377397.155;
+  const besselF = 1 / 299.1528128;
+  const besselE2 = besselF * (2 - besselF);
+  const latRad = (lat * Math.PI) / 180;
+  const lonRad = (lon * Math.PI) / 180;
+  const n = besselA / Math.sqrt(1 - besselE2 * Math.sin(latRad) ** 2);
+  const ecefX = n * Math.cos(latRad) * Math.cos(lonRad) - 146.414;
+  const ecefY = n * Math.cos(latRad) * Math.sin(lonRad) + 507.337;
+  const ecefZ = n * (1 - besselE2) * Math.sin(latRad) + 680.507;
+
+  const wgsA = 6378137;
+  const wgsF = 1 / 298.257223563;
+  const wgsE2 = wgsF * (2 - wgsF);
+  const p = Math.hypot(ecefX, ecefY);
+  let wgsLatRad = Math.atan2(ecefZ, p * (1 - wgsE2));
+  for (let i = 0; i < 10; i++) {
+    const wn = wgsA / Math.sqrt(1 - wgsE2 * Math.sin(wgsLatRad) ** 2);
+    wgsLatRad = Math.atan2(ecefZ + wgsE2 * wn * Math.sin(wgsLatRad), p);
+  }
+  return [(wgsLatRad * 180) / Math.PI, (Math.atan2(ecefY, ecefX) * 180) / Math.PI];
 }

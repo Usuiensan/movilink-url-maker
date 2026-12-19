@@ -3,7 +3,9 @@
 Cloudflare Worker for browser and GPT Action use.
 
 - `GET /movilink`: human-facing relay page with buttons for moviLink, Google Maps, Apple Maps, Yahoo!カーナビ and カーナビタイム, plus a moviLink QR code.
-- `POST /api/movilink`: accepts structured JSON and returns `{ "url": "...", "links": { ... } }`. `links` holds a direct deep link per app (`movilink`, `googleMaps`, `appleMaps`, `yahooCarnavi`, `carnavitime`); an app that cannot represent the route (Yahoo!カーナビ: max 3 vias, カーナビタイム: max 8 vias) is `null` instead of a truncated route.
+- `GET /route`: same relay page, short form. Points (`from`, `via`, `to`) accept a compact mapcode (`57413872_65,ロピア小田原高田店` — `*` written as `_`, spaces dropped, zone 0 omitted as in `647313_83,東京駅`), a spaced mapcode (`57 413 872*65,...`), or coordinates (`35.287719,139.188988,...`). Names are not percent-encoded, e.g. `https://go.usuiensan.dev/route?name=ロピア小田原高田店&to=57413872_65,ロピア小田原高田店`.
+- `GET /mapcode-grid`: mapcode / Plus Code grid viewer; the copy bar also copies a Google Maps directions URL and a short `/route` URL for the shown point.
+- `POST /api/movilink`: accepts structured JSON and returns `{ "url": "...", "links": { ... } }`. `url` is the short `/route` form above. `links` holds a direct deep link per app (`movilink`, `googleMaps`, `appleMaps`, `yahooCarnavi`, `carnavitime`); an app that cannot represent the route (Yahoo!カーナビ: max 3 vias, カーナビタイム: max 8 vias) is `null` instead of a truncated route.
 
 The GPT Action schema is in [`openapi.yaml`](./openapi.yaml).
 

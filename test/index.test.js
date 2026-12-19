@@ -18,12 +18,15 @@ test("POST /api/movilink returns a usable public URL", async () => {
 
   assert.equal(response.status, 200);
   const result = await response.json();
+  // Short /route form: compact mapcodes, names not percent-encoded.
+  assert.equal(
+    result.url,
+    "https://go.usuiensan.dev/route?name=京都観光&via=7526821_10,京都駅&to=7676593_44,京都御所"
+  );
   const url = new URL(result.url);
-  assert.equal(url.origin, "https://go.usuiensan.dev");
-  assert.equal(url.pathname, "/movilink");
   assert.equal(url.searchParams.get("name"), "京都観光");
-  assert.equal(url.searchParams.get("via"), "34.985849,135.758767,京都駅");
-  assert.equal(url.searchParams.get("to"), "35.025413,135.762124,京都御所");
+  assert.equal(url.searchParams.get("via"), "7526821_10,京都駅");
+  assert.equal(url.searchParams.get("to"), "7676593_44,京都御所");
 });
 
 test("POST /api/movilink rejects invalid points", async () => {
@@ -233,4 +236,79 @@ test("GET /mapcode-grid serves the grid viewer page", async () => {
   const html = await response.text();
   assert.match(html, /マップコード/);
   assert.match(html, /Plus Code/);
+});
+
+test("GET /route accepts the short compact mapcode form", async () => {
+  const response = await worker.fetch(
+    new Request(
+      "https://go.usuiensan.dev/route?name=ロピア小田原高田店&to=57413872_65,ロピア小田原高田店"
+    )
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /ロピア小田原高田店/);
+  assert.match(html, /MAPCODE: 57 413 872\*65/);
+  const target = html.match(/href="(https:\/\/d1vi1on7fqof1y\.cloudfront\.net\/\?[^"]+)"/)?.[1];
+  assert.ok(target);
+  // Centre of the 57 413 872*65 S-core cell.
+  assert.equal(
+    Buffer.from(target.slice(target.indexOf("?") + 1), "base64").toString("utf8"),
+    "rpn=ロピア小田原高田店&dest[0]_lat=35.286344&dest[0]_lon=139.189157&dest[0]_pn=ロピア小田原高田店"
+  );
+});
+
+test("GET /route accepts zone-0, spaced and coordinate points", async () => {
+  for (const to of [
+    "647313_83,東京駅", // zone 0 omitted, compact
+    "647 313*83,東京駅", // zone 0 omitted, spaced
+    "35.681191,139.767087,東京駅", // coordinates
+  ]) {
+    const response = await worker.fetch(
+      new Request(`https://go.usuiensan.dev/route?to=${to}`)
+    );
+    assert.equal(response.status, 200, to);
+    const html = await response.text();
+    assert.match(html, /MAPCODE: 647 313\*83/, to);
+    assert.match(html, /東京駅/, to);
+  }
+});
+
+test("GET /route rejects an ambiguous bare digit mapcode", async () => {
+  // 57413872 could be 57 413 872 or 574 138*72; never guess.
+  const response = await worker.fetch(
+    new Request("https://go.usuiensan.dev/route?to=57413872,ロピア")
+  );
+  assert.equal(response.status, 400);
+});
+
+test("mapcode decode round-trips through the compact form", async () => {
+  const { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } =
+    await import("../src/mapcode.js");
+  for (const [lat, lon] of [
+    [35.287719, 139.188988],
+    [35.6812, 139.7671],
+    [34.985849, 135.758767],
+    [43.06856916, 141.35083773],
+    [26.20849971, 127.69349745],
+  ]) {
+    const compact = densoMapcodeCompact(lat, lon);
+    const decoded = decodeDensoMapcode(compact);
+    assert.equal(decoded.code, densoMapcode(lat, lon));
+    assert.equal(densoMapcode(decoded.lat, decoded.lon), decoded.code);
+  }
+  assert.equal(decodeDensoMapcode("57 413 872*65").compact, "57413872_65");
+  assert.equal(decodeDensoMapcode("57413872"), null);
+  assert.equal(decodeDensoMapcode("999999_99"), null);
+  assert.equal(densoMapcodeCompact(40, -100), null);
+});
+
+test("GET /mapcode-grid has Google Maps and moviLink URL copy buttons", async () => {
+  const response = await worker.fetch(
+    new Request("https://go.usuiensan.dev/mapcode-grid")
+  );
+  const html = await response.text();
+  assert.match(html, /id="copyGoogle"/);
+  assert.match(html, /id="copyRoute"/);
+  assert.match(html, /https:\/\/go\.usuiensan\.dev\/route\?name=/);
+  assert.match(html, /https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
 });
