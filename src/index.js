@@ -2,6 +2,7 @@ import QRCode from "qrcode-svg";
 import { OpenLocationCode } from "open-location-code";
 import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode.js";
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
+import { fetchLeftApproachVias } from "./left-approach.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -15,6 +16,8 @@ export default {
       if (url.pathname === "/api/movilink" && request.method === "POST") {
         const body = await request.json();
         const route = parseBodyRoute(body);
+        route.leftApproach = body.leftApproach === true;
+        if (route.leftApproach) await applyLeftApproach(route);
         return jsonResponse({
           url: makePublicUrl(route),
           links: makeAppLinks(route),
@@ -45,6 +48,8 @@ export default {
       }
 
       const route = parseQueryRoute(url.searchParams);
+      route.leftApproach = ["1", "true"].includes(url.searchParams.get("left"));
+      if (route.leftApproach) await applyLeftApproach(route);
       await resolvePlaceholderNames(route);
       return launchPageResponse(route, request.method === "HEAD");
     } catch (error) {
@@ -144,7 +149,8 @@ function parseBodyRoute(body) {
 // Names are left unencoded so the URL stays readable when copied;
 // only characters that would break the query are fullwidth-ified by
 // cleanName, and spaces become "+".
-function makePublicUrl({ name, from, points }) {
+function makePublicUrl(route) {
+  const { name, from, points } = route;
   const vias = points.slice(0, -1);
   const to = points[points.length - 1];
   const parts = [`name=${urlName(name)}`];
@@ -156,6 +162,7 @@ function makePublicUrl({ name, from, points }) {
     parts.push(`via=${pointParam(point)}`);
   }
   parts.push(`to=${pointParam(to)}`);
+  if (route.leftApproach) parts.push("left=1");
 
   return `${PUBLIC_URL}?${parts.join("&")}`;
 }
@@ -277,6 +284,31 @@ function makeCarnavitimeUrl(route) {
   return `carnavitime://route?${params.toString()}`;
 }
 
+// Left-approach mode: prepend generated via points that make the
+// destination arrive on the left, turning at signalised intersections
+// as a rule. Existing user via points are kept after the generated
+// ones; generation failure leaves the route unchanged and is reported
+// on the page instead of silently pretending.
+async function applyLeftApproach(route) {
+  const dest = route.points[route.points.length - 1];
+  try {
+    const found = await fetchLeftApproachVias({
+      lat: Number(dest.lat), lon: Number(dest.lon),
+    });
+    if (!found || found.vias.length === 0) {
+      route.leftApproachNote = "左寄せ経由地を生成できませんでした";
+      return;
+    }
+    const generated = found.vias.map((v) =>
+      validatePoint(v.lat.toFixed(6), v.lon.toFixed(6), "通過"));
+    const room = 9 - (route.points.length - 1);
+    route.points = [...generated.slice(-Math.max(room, 0)), ...route.points];
+    route.leftApproachTurns = found.turns.slice(-3);
+  } catch {
+    route.leftApproachNote = "左寄せ経由地の生成に失敗しました（道路データ取得不可）";
+  }
+}
+
 function launchPageResponse(route, headOnly = false) {
   const links = makeAppLinks(route);
   const target = links.movilink;
@@ -344,6 +376,7 @@ function launchPageResponse(route, headOnly = false) {
       <li><span>出発地</span><strong>${departure}</strong></li>
       ${pointItems}
     </ul>
+    ${route.leftApproach ? `<p class="note">目的地左寄せモード${route.leftApproachNote ? `（${escapeHtml(route.leftApproachNote)}）` : ""}</p>` : `<a class="open" href="?${escapeHtml(new URLSearchParams({ name: route.name, to: pointParam(route.points[route.points.length - 1]), left: "1" }).toString())}">目的地左寄せモードで開く</a>`}
     ${appButtons}
     <img class="qr" src="${qrDataUri}" alt="moviLink URIのQRコード" width="240" height="240">
     <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>

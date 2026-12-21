@@ -346,3 +346,32 @@ test("GET /api/reverse returns the composed address name", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+import { buildGraph, findLeftApproach, viaPointsFor } from "../src/left-approach.js";
+
+test("left approach turns at a signal and arrives with destination on the left", () => {
+  // Destination east of a north-south trunk road; a signalised
+  // east-west road crosses it to the north. The corridor must turn
+  // at that signal and head south, not use the unsignalised alley.
+  const node = (id, lat, lon, tags = {}) => ({ type: "node", id, lat, lon, tags });
+  const way = (id, nodes, geometry, tags) => ({ type: "way", id, nodes, geometry, tags });
+  const pt = (lat, lon) => ({ lat, lon });
+  const elements = [
+    node(1, 35.010, 139.000), node(2, 35.005, 139.000, { highway: "traffic_signals", name: "北交差点" }),
+    node(3, 35.000, 139.000), node(4, 34.995, 139.000),
+    node(5, 35.005, 139.010), node(6, 35.005, 138.990),
+    node(7, 35.002, 139.002), node(8, 35.002, 138.998),
+    way(10, [1, 2, 3, 4], [pt(35.010, 139.000), pt(35.005, 139.000), pt(35.000, 139.000), pt(34.995, 139.000)], { highway: "trunk", name: "国道" }),
+    way(11, [6, 2, 5], [pt(35.005, 138.990), pt(35.005, 139.000), pt(35.005, 139.010)], { highway: "secondary", name: "東西線" }),
+    way(12, [8, 7], [pt(35.002, 138.998), pt(35.002, 139.002)], { highway: "residential" }),
+    way(13, [8, 3], [pt(35.002, 138.998), pt(35.000, 139.000)], { highway: "residential" }),
+  ];
+  const graph = buildGraph(elements);
+  const dest = { lat: 34.999, lon: 139.0005 };
+  const result = findLeftApproach(graph, dest, 400);
+  assert.ok(result);
+  assert.ok(result.turns.length >= 1);
+  assert.ok(result.turns.every((t) => t.signal));
+  const vias = viaPointsFor(graph, result);
+  assert.ok(vias.length >= 2);
+});
