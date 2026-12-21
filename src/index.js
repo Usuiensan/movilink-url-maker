@@ -292,9 +292,13 @@ function makeCarnavitimeUrl(route) {
 async function applyLeftApproach(route) {
   const dest = route.points[route.points.length - 1];
   try {
-    const found = await fetchLeftApproachVias({
-      lat: Number(dest.lat), lon: Number(dest.lon),
-    });
+    const found = await fetchLeftApproachVias(
+      { lat: Number(dest.lat), lon: Number(dest.lon) },
+      1100,
+      route.from
+        ? { lat: Number(route.from.lat), lon: Number(route.from.lon) }
+        : null
+    );
     if (!found || found.vias.length === 0) {
       route.leftApproachNote = "左寄せ経由地を生成できませんでした";
       return;
@@ -376,7 +380,7 @@ function launchPageResponse(route, headOnly = false) {
       <li><span>出発地</span><strong>${departure}</strong></li>
       ${pointItems}
     </ul>
-    ${route.leftApproach ? `<p class="note">目的地左寄せモード${route.leftApproachNote ? `（${escapeHtml(route.leftApproachNote)}）` : ""}</p>` : `<a class="open" href="?${escapeHtml(new URLSearchParams({ name: route.name, to: pointParam(route.points[route.points.length - 1]), left: "1" }).toString())}">目的地左寄せモードで開く</a>`}
+    ${route.leftApproach ? `<p class="note">目的地左寄せモード${route.leftApproachNote ? `（${escapeHtml(route.leftApproachNote)}）` : ""}</p>` : `<button class="open" id="left-mode" type="button">目的地左寄せモードで開く</button><script>document.getElementById("left-mode").addEventListener("click",function(){var base=${JSON.stringify("?name=")};var go=function(from){location.href="?name="+encodeURIComponent(${JSON.stringify(route.name)})+"&to="+encodeURIComponent(${JSON.stringify(pointParam(route.points[route.points.length - 1]))})+"&left=1"+(from?"&from="+from:"")};if(navigator.geolocation){navigator.geolocation.getCurrentPosition(function(p){go(p.coords.latitude.toFixed(6)+","+p.coords.longitude.toFixed(6)+","+encodeURIComponent("現在地"))},function(){go(null)},{timeout:5000})}else{go(null)}});</script>`}
     ${appButtons}
     <img class="qr" src="${qrDataUri}" alt="moviLink URIのQRコード" width="240" height="240">
     <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>
@@ -387,7 +391,7 @@ function launchPageResponse(route, headOnly = false) {
   const headers = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   };

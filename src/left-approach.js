@@ -120,7 +120,7 @@ function turnCost(delta, node, roadNames, inTags, outTags) {
 // than `entryRadius` from the destination) so the corridor works from
 // any origin direction. Arrival must traverse the destination road
 // segment in the direction that puts the destination on the left.
-export function findLeftApproach(graph, dest, entryRadius = 900) {
+export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) {
   const { nodes, edges, roadNamesAt } = graph;
   // Destination road = nearest drivable segment (by midpoint).
   let goalEdge = null, bestD = Infinity;
@@ -149,6 +149,15 @@ export function findLeftApproach(graph, dest, entryRadius = 900) {
   const pq = []; // [cost, node, prevNode, inHw]
   const push = (item) => { pq.push(item); pq.sort((x, y) => x[0] - y[0]); };
   for (const [id, node] of nodes) {
+    // With a known origin, enter the graph only from the origin's
+    // side, so the corridor does not send the driver past the
+    // destination to a gate on the far side.
+    if (origin) {
+      const ox = (origin.lon - dest.lon) * 91000, oy = (origin.lat - dest.lat) * 111000;
+      const nx = (node.lon - dest.lon) * 91000, ny = (node.lat - dest.lat) * 111000;
+      const dot = (ox * nx + oy * ny) / (Math.hypot(ox, oy) * Math.hypot(nx, ny) || 1);
+      if (dot < 0.2) continue;
+    }
     if (dist(node, dest) > entryRadius && edges.has(id)) {
       best.set(key(id, null, false), 0);
       push([0, id, null, null, false]);
@@ -229,7 +238,7 @@ function extractTurns(graph, path) {
 // Via points for the consumer navi: for the last up-to-3 turns, a point
 // on the incoming link (mid-link anchor, so the navi cannot re-optimise
 // the corridor via a trunk road) and a point just after the turn.
-export function viaPointsFor(graph, result, maxTurns = 3) {
+export function viaPointsFor(graph, result, maxTurns = 2) {
   const { nodes } = graph;
   const { path, turns } = result;
   const chosen = turns.slice(-maxTurns);
@@ -308,7 +317,7 @@ export function parseOsmXml(xml) {
     .concat([...coords.values()].map((c) => ({ type: "node", ...c, tags: {} })));
 }
 
-export async function fetchLeftApproachVias(dest, radius = 1100) {
+export async function fetchLeftApproachVias(dest, radius = 1100, origin = null) {
   const dLat = radius / 111000;
   const dLon = radius / 91000;
   const bbox = [dest.lon - dLon, dest.lat - dLat, dest.lon + dLon, dest.lat + dLat]
@@ -322,7 +331,7 @@ export async function fetchLeftApproachVias(dest, radius = 1100) {
     });
   if (!response.ok) throw new Error(`OSM API ${response.status}`);
   const graph = buildGraph(parseOsmXml(await response.text()));
-  const result = findLeftApproach(graph, dest, radius * 0.65);
+  const result = findLeftApproach(graph, dest, radius * 0.65, origin);
   if (!result) return null;
   return { vias: viaPointsFor(graph, result), turns: result.turns };
 }
