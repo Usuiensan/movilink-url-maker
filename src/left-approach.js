@@ -146,8 +146,35 @@ export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) 
   const key = (node, pnode, gate) => `${node}|${pnode || ""}|${gate ? 1 : 0}`;
   const best = new Map();
   const prev = new Map();
-  const pq = []; // [cost, node, prevNode, inHw]
-  const push = (item) => { pq.push(item); pq.sort((x, y) => x[0] - y[0]); };
+  const pq = []; // binary heap of [cost, node, prevNode, inHw, gate]
+  const push = (item) => {
+    pq.push(item);
+    let i = pq.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (pq[parent][0] <= pq[i][0]) break;
+      [pq[parent], pq[i]] = [pq[i], pq[parent]];
+      i = parent;
+    }
+  };
+  const pop = () => {
+    const top = pq[0];
+    const last = pq.pop();
+    if (pq.length) {
+      pq[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, r = l + 1;
+        let m = i;
+        if (l < pq.length && pq[l][0] < pq[m][0]) m = l;
+        if (r < pq.length && pq[r][0] < pq[m][0]) m = r;
+        if (m === i) break;
+        [pq[m], pq[i]] = [pq[i], pq[m]];
+        i = m;
+      }
+    }
+    return top;
+  };
   for (const [id, node] of nodes) {
     // With a known origin, enter the graph only from the origin's
     // side, so the corridor does not send the driver past the
@@ -165,7 +192,7 @@ export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) 
   }
   let goalState = null;
   while (pq.length) {
-    const [cost, node, pnode, inHw, gate] = pq.shift();
+    const [cost, node, pnode, inHw, gate] = pop();
     if (cost > (best.get(key(node, pnode, gate)) ?? Infinity)) continue;
     if (gate && pnode === goalEdge[0] && node === goalEdge[1]) {
       goalState = [node, pnode, inHw, gate];
@@ -317,7 +344,22 @@ export function parseOsmXml(xml) {
     .concat([...coords.values()].map((c) => ({ type: "node", ...c, tags: {} })));
 }
 
-export async function fetchLeftApproachVias(dest, radius = 1100, origin = null) {
+export async function fetchLeftApproachVias(dest, radius = 850, origin = null) {
+  // Cache per ~100 m destination cell and origin octant: the graph
+  // search is the expensive part and the corridor rarely changes.
+  let cacheKey = null;
+  try {
+    if (typeof caches !== "undefined") {
+      const oct = origin
+        ? Math.round(Math.atan2(origin.lat - dest.lat, origin.lon - dest.lon) / (Math.PI / 4))
+        : 9;
+      cacheKey = new Request(
+        `https://left-approach.invalid/${dest.lat.toFixed(3)},${dest.lon.toFixed(3)}/${oct}`
+      );
+      const hit = await caches.default.match(cacheKey);
+      if (hit) return await hit.json();
+    }
+  } catch { cacheKey = null; }
   const dLat = radius / 111000;
   const dLon = radius / 91000;
   const bbox = [dest.lon - dLon, dest.lat - dLat, dest.lon + dLon, dest.lat + dLat]
@@ -333,5 +375,13 @@ export async function fetchLeftApproachVias(dest, radius = 1100, origin = null) 
   const graph = buildGraph(parseOsmXml(await response.text()));
   const result = findLeftApproach(graph, dest, radius * 0.65, origin);
   if (!result) return null;
-  return { vias: viaPointsFor(graph, result), turns: result.turns };
+  const out = { vias: viaPointsFor(graph, result), turns: result.turns };
+  if (cacheKey) {
+    try {
+      await caches.default.put(cacheKey, new Response(JSON.stringify(out), {
+        headers: { "content-type": "application/json", "cache-control": "max-age=604800" },
+      }));
+    } catch { /* cache is best-effort */ }
+  }
+  return out;
 }

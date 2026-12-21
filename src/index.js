@@ -294,7 +294,7 @@ async function applyLeftApproach(route) {
   try {
     const found = await fetchLeftApproachVias(
       { lat: Number(dest.lat), lon: Number(dest.lon) },
-      1100,
+      850,
       route.from
         ? { lat: Number(route.from.lat), lon: Number(route.from.lon) }
         : null
