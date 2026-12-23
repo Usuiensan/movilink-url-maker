@@ -375,3 +375,93 @@ test("left approach turns at a signal and arrives with destination on the left",
   const vias = viaPointsFor(graph, result);
   assert.ok(vias.length >= 2);
 });
+
+test("left approach anchor stays on the incoming road and off nodes", () => {
+  const node = (id, lat, lon, tags = {}) => ({ type: "node", id, lat, lon, tags });
+  const way = (id, nodes, geometry, tags) => ({ type: "way", id, nodes, geometry, tags });
+  const pt = (lat, lon) => ({ lat, lon });
+  // Two signal turns close together: east-west road, then south on
+  // the trunk. The second turn's anchor must not cross the first turn.
+  const elements = [
+    node(1, 35.010, 139.000), node(2, 35.005, 139.000, { highway: "traffic_signals", name: "北交差点" }),
+    node(3, 35.000, 139.000), node(4, 34.995, 139.000),
+    node(5, 35.005, 139.010), node(6, 35.005, 138.990),
+    node(7, 35.006, 138.995, { highway: "traffic_signals", name: "西交差点" }),
+    node(8, 35.010, 138.995),
+    way(10, [1, 2, 3, 4], [pt(35.010, 139.000), pt(35.005, 139.000), pt(35.000, 139.000), pt(34.995, 139.000)], { highway: "trunk", name: "国道" }),
+    way(11, [6, 7, 2, 5], [pt(35.005, 138.990), pt(35.006, 138.995), pt(35.005, 139.000), pt(35.005, 139.010)], { highway: "secondary", name: "東西線" }),
+    way(12, [8, 7], [pt(35.010, 138.995), pt(35.006, 138.995)], { highway: "secondary" }),
+  ];
+  const graph = buildGraph(elements);
+  const dest = { lat: 34.999, lon: 139.0005 };
+  const result = findLeftApproach(graph, dest, 400, { lat: 35.02, lon: 138.99 });
+  assert.ok(result);
+  const vias = viaPointsFor(graph, result);
+  // No via point sits exactly on an intersection node.
+  for (const v of vias) {
+    assert.ok(!(Math.abs(v.lat - 35.005) < 1e-9 && Math.abs(v.lon - 139.000) < 1e-9));
+  }
+  // Last via is just after the final turn, heading south on the trunk.
+  const last = vias[vias.length - 1];
+  assert.ok(last.lat < 35.005 && Math.abs(last.lon - 139.000) < 0.0002);
+});
+
+test("left approach does not pass the destination before the gate turn", () => {
+  const node = (id, lat, lon, tags = {}) => ({ type: "node", id, lat, lon, tags });
+  const way = (id, nodes, geometry, tags) => ({ type: "way", id, nodes, geometry, tags });
+  const pt = (lat, lon) => ({ lat, lon });
+  // Origin south-east. The lazy corridor would run north on the trunk
+  // past the destination, turn west at the north signal and come
+  // back south. With an origin given, entry is from the south/east
+  // and the corridor must approach from the east instead.
+  const elements = [
+    node(1, 35.010, 139.000), node(2, 35.005, 139.000, { highway: "traffic_signals", name: "北交差点" }),
+    node(3, 35.000, 139.000), node(4, 34.990, 139.000),
+    node(5, 35.005, 139.010, { highway: "traffic_signals", name: "東交差点" }), node(6, 34.990, 139.010),
+    way(10, [1, 2, 3, 4], [pt(35.010, 139.000), pt(35.005, 139.000), pt(35.000, 139.000), pt(34.990, 139.000)], { highway: "trunk", name: "国道" }),
+    way(11, [2, 5], [pt(35.005, 139.000), pt(35.005, 139.010)], { highway: "secondary", name: "東西線" }),
+    way(12, [5, 6], [pt(35.005, 139.010), pt(34.990, 139.010)], { highway: "primary", name: "東側幹線" }),
+  ];
+  const graph = buildGraph(elements);
+  const dest = { lat: 34.999, lon: 139.0005 };
+  const result = findLeftApproach(graph, dest, 400, { lat: 34.98, lon: 139.01 });
+  assert.ok(result);
+  // Path must not traverse the trunk northbound past the destination
+  // (node 3 -> 2) before the final southbound approach.
+  const path = result.path.map(String);
+  for (let i = 0; i + 1 < path.length; i++) {
+    assert.ok(!(path[i] === "3" && path[i + 1] === "2"),
+      "corridor passes destination northbound");
+  }
+  assert.ok(result.turns.every((t) => t.signal));
+});
+
+test("left approach exit point clears the intersection on short segments", () => {
+  const node = (id, lat, lon, tags = {}) => ({ type: "node", id, lat, lon, tags });
+  const way = (id, nodes, geometry, tags) => ({ type: "way", id, nodes, geometry, tags });
+  const pt = (lat, lon) => ({ lat, lon });
+  // Exit link is chopped into ~11 m segments right after the signal.
+  // The exit via must walk past them to ~50 m from the intersection,
+  // not sit 7 m from its centre where it snaps to the through road.
+  const elements = [
+    node(1, 35.010, 139.000), node(2, 35.005, 139.000, { highway: "traffic_signals", name: "北交差点" }),
+    node(3, 35.0049, 139.000), node(4, 35.0048, 139.000),
+    node(5, 35.000, 139.000), node(6, 34.995, 139.000),
+    node(7, 35.005, 139.010), node(8, 35.005, 138.990),
+    way(10, [1, 2, 3, 4, 5, 6],
+      [pt(35.010, 139.000), pt(35.005, 139.000), pt(35.0049, 139.000),
+       pt(35.0048, 139.000), pt(35.000, 139.000), pt(34.995, 139.000)],
+      { highway: "trunk", name: "国道" }),
+    way(11, [8, 2, 7], [pt(35.005, 138.990), pt(35.005, 139.000), pt(35.005, 139.010)],
+      { highway: "secondary", name: "東西線" }),
+  ];
+  const graph = buildGraph(elements);
+  const dest = { lat: 34.999, lon: 139.0005 };
+  const result = findLeftApproach(graph, dest, 400, { lat: 35.005, lon: 139.02 });
+  assert.ok(result);
+  const vias = viaPointsFor(graph, result);
+  const last = vias[vias.length - 1];
+  const distFromSignal = Math.hypot((last.lat - 35.005) * 111000,
+    (last.lon - 139.000) * 91000);
+  assert.ok(distFromSignal >= 40, `exit via ${distFromSignal}m from signal`);
+});

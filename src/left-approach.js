@@ -35,6 +35,16 @@ const dist = (a, b) =>
   Math.hypot((a.lat - b.lat) * 111000, (a.lon - b.lon) * 91000);
 const bearing = (a, b) =>
   Math.atan2((b.lon - a.lon) * 91000, (b.lat - a.lat) * 111000) * 180 / Math.PI;
+// Distance from point p to segment a-b, in metres (local projection).
+function segDist(p, a, b) {
+  const ax = a.lon * 91000, ay = a.lat * 111000;
+  const bx = b.lon * 91000, by = b.lat * 111000;
+  const px = p.lon * 91000, py = p.lat * 111000;
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
 
 // Build a directed graph from Overpass JSON (ways with geometry, plus
 // signal / named nodes). Node identity is the OSM node id when the
@@ -110,6 +120,7 @@ function turnCost(delta, node, roadNames, inTags, outTags) {
     }
     if (MINOR.has(inTags.highway)) cost += 1000;
   }
+  if (MINOR.has(outTags.highway)) cost += 300;
   if (node.tags.name) cost -= 15;
   if ((roadNames?.size || 0) >= 2) cost -= 10;
   cost -= roadScore(outTags) * 3;
@@ -122,14 +133,17 @@ function turnCost(delta, node, roadNames, inTags, outTags) {
 // segment in the direction that puts the destination on the left.
 export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) {
   const { nodes, edges, roadNamesAt } = graph;
-  // Destination road = nearest drivable segment (by midpoint).
-  let goalEdge = null, bestD = Infinity;
+  // Destination road = nearest drivable segment (point-to-segment,
+  // not midpoint: a long trunk segment must not lose to a short alley
+  // whose midpoint happens to be close). Within ~15 m of the nearest
+  // segment, prefer the wider / named road, which is the one the
+  // consumer navi will snap the destination to.
+  let goalEdge = null, bestScore = Infinity;
   for (const [a, outs] of edges) {
     for (const e of outs) {
-      const pa = nodes.get(a), pb = nodes.get(e.to);
-      const mid = { lat: (pa.lat + pb.lat) / 2, lon: (pa.lon + pb.lon) / 2 };
-      const d = dist(mid, dest);
-      if (d < bestD) { bestD = d; goalEdge = [a, e.to]; }
+      const d = segDist(dest, nodes.get(a), nodes.get(e.to));
+      const score = d - Math.min(roadScore(e.tags), 12);
+      if (score < bestScore) { bestScore = score; goalEdge = [a, e.to]; }
     }
   }
   if (!goalEdge) return null;
@@ -143,7 +157,8 @@ export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) 
   if (cross(goalEdge[0], goalEdge[1]) <= 0) goalEdge.reverse();
 
   // State: node + incoming highway class (for turn costing).
-  const key = (node, pnode, gate) => `${node}|${pnode || ""}|${gate ? 1 : 0}`;
+  const key = (node, pnode, gate, anchored = false) =>
+    `${node}|${pnode || ""}|${gate ? 1 : 0}|${anchored ? 1 : 0}`;
   const best = new Map();
   const prev = new Map();
   const pq = []; // binary heap of [cost, node, prevNode, inHw, gate]
@@ -179,30 +194,50 @@ export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) 
     // With a known origin, enter the graph only from the origin's
     // side, so the corridor does not send the driver past the
     // destination to a gate on the far side.
+    let angleCost = 0;
     if (origin) {
       const ox = (origin.lon - dest.lon) * 91000, oy = (origin.lat - dest.lat) * 111000;
       const nx = (node.lon - dest.lon) * 91000, ny = (node.lat - dest.lat) * 111000;
       const dot = (ox * nx + oy * ny) / (Math.hypot(ox, oy) * Math.hypot(nx, ny) || 1);
       if (dot < 0.2) continue;
+      // Entering from the origin's direction is strongly preferred:
+      // a corridor that starts on the far side sends the driver
+      // around the destination even if its turns are all signalised.
+      angleCost = (1 - dot) * 1200;
     }
     if (dist(node, dest) > entryRadius && edges.has(id)) {
-      best.set(key(id, null, false), 0);
-      push([0, id, null, null, false]);
+      const entryScore = Math.max(
+        ...(edges.get(id) || []).map((e) => roadScore(e.tags)), 0);
+      const entryCost = Math.max(0, 60 - entryScore * 6) + angleCost;
+      best.set(key(id, null, false), entryCost);
+      push([entryCost, id, null, null, false, 0, 0]);
     }
   }
   let goalState = null;
+  let expansions = 0;
   while (pq.length) {
-    const [cost, node, pnode, inHw, gate] = pop();
-    if (cost > (best.get(key(node, pnode, gate)) ?? Infinity)) continue;
+    // CPU guard: dense urban graphs must not blow the Worker limit
+    // (Error 1102). Giving up falls back to the normal route.
+    if (++expansions > 80000) return null;
+    const [cost, node, pnode, inHw, gate, travelled, gateDist] = pop();
+    if (cost > (best.get(key(node, pnode, gate, gateDist >= 200)) ?? Infinity)) continue;
     if (gate && pnode === goalEdge[0] && node === goalEdge[1]) {
-      goalState = [node, pnode, inHw, gate];
-      break;
+      // A corridor that starts just before the gate turn cannot be
+      // anchored: from another direction the navi would reach the
+      // single exit point however it likes. Require a real corridor
+      // length before accepting the goal.
+      if (gateDist >= 200) {
+        goalState = [node, pnode, inHw, gate, gateDist >= 200];
+        break;
+      }
+      continue;
     }
     const inBearing = pnode ? bearing(nodes.get(pnode), nodes.get(node)) : null;
     for (const e of edges.get(node) || []) {
       if (e.to === pnode) continue;
       let tc = 0;
       let nextGate = gate;
+      let nextGateDist = gateDist;
       if (inBearing !== null) {
         const delta = ((bearing(nodes.get(node), nodes.get(e.to)) - inBearing + 540) % 360) - 180;
         tc = turnCost(delta, nodes.get(node), roadNamesAt.get(node),
@@ -211,15 +246,26 @@ export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) 
         // turn is what fixes the approach direction for any origin.
         if (Math.abs(delta) >= 25 &&
             nodes.get(node).tags.highway === "traffic_signals") {
+          if (!gate) nextGateDist = travelled;
           nextGate = true;
         }
       }
-      const nc = cost + e.length + tc;
-      const k = key(e.to, node, nextGate);
+      let nc = cost + e.length + tc;
+      // Never traverse the destination segment in the wrong
+      // direction, and heavily penalise passing within 60 m of the
+      // destination before the final approach: the corridor must not
+      // send the driver past the destination and loop back.
+      const isGoal = node === goalEdge[0] && e.to === goalEdge[1];
+      if (node === goalEdge[1] && e.to === goalEdge[0]) nc += 100000;
+      else if (!isGoal &&
+               segDist(dest, nodes.get(node), nodes.get(e.to)) < 60) {
+        nc += 5000;
+      }
+      const k = key(e.to, node, nextGate, nextGateDist >= 200);
       if (nc < (best.get(k) ?? Infinity)) {
         best.set(k, nc);
-        prev.set(k, [node, pnode, inHw, gate]);
-        push([nc, e.to, node, e.tags.highway, nextGate]);
+        prev.set(k, [node, pnode, inHw, gate, gateDist >= 200]);
+        push([nc, e.to, node, e.tags.highway, nextGate, travelled + e.length, nextGateDist]);
       }
     }
   }
@@ -228,7 +274,7 @@ export function findLeftApproach(graph, dest, entryRadius = 900, origin = null) 
   let state = goalState;
   while (state) {
     path.push(state[0]);
-    state = prev.get(key(state[0], state[1], state[3]));
+    state = prev.get(key(state[0], state[1], state[3], state[4]));
   }
   path.reverse();
   return { path, turns: extractTurns(graph, path) };
@@ -241,7 +287,9 @@ function pointAfter(a, b, metres) {
 }
 
 function extractTurns(graph, path) {
-  const { nodes, roadNamesAt } = graph;
+  const { nodes, edges, roadNamesAt } = graph;
+  const edgeTags = (a, b) =>
+    (edges.get(a) || []).find((e) => e.to === b)?.tags || {};
   const turns = [];
   for (let i = 1; i + 1 < path.length; i++) {
     const b1 = bearing(nodes.get(path[i - 1]), nodes.get(path[i]));
@@ -256,7 +304,12 @@ function extractTurns(graph, path) {
       signal: node.tags.highway === "traffic_signals",
       name: node.tags.name || null,
       roads: [...(roadNamesAt.get(path[i]) || [])],
-      viaAfter: pointAfter(node, nodes.get(path[i + 1]), 25),
+      inHighway: edgeTags(path[i - 1], path[i]).highway || null,
+      outHighway: edgeTags(path[i], path[i + 1]).highway || null,
+      // 25 m past the turn, but never past the next node (which may
+      // be the next intersection): stay on the exit link.
+      viaAfter: pointAfter(node, nodes.get(path[i + 1]),
+        Math.min(25, dist(node, nodes.get(path[i + 1])) * 0.6)),
     });
   }
   return turns;
@@ -283,16 +336,59 @@ export function viaPointsFor(graph, result, maxTurns = 2) {
     }
     return vias;
   }
+  // Exit point ~50 m past the turn, walked along the path across
+  // short segments. Capping it inside the first segment put it as
+  // little as 7 m from the intersection centre (Fushimi 2-rinkan,
+  // 2026-12-23), where moviLink snapped it to the through carriageway
+  // and routed straight through the intersection and back. Stay at
+  // least 30 m short of the next turn so it cannot snap past it.
+  const exitPoint = (turn) => {
+    const nextTurn = turns[turns.indexOf(turn) + 1];
+    const limitIndex = nextTurn ? nextTurn.index : path.length - 1;
+    let remaining = 50;
+    for (let i = turn.index; i < limitIndex; i++) {
+      const segLen = dist(nodes.get(path[i]), nodes.get(path[i + 1]));
+      const isLast = i + 1 === limitIndex;
+      const usable = isLast && nextTurn ? segLen - 30 : segLen;
+      if (remaining <= usable) {
+        return pointAfter(nodes.get(path[i]), nodes.get(path[i + 1]), remaining);
+      }
+      remaining -= segLen;
+    }
+    return turn.viaAfter;
+  };
   for (const turn of chosen) {
-    // Walk back along the path ~200 m for the incoming anchor.
+    // Incoming anchor ~200 m before the turn, interpolated along the
+    // path. It must stay on the incoming road: crossing the previous
+    // turn would put it on a different road (where the navi may
+    // re-optimise via a trunk road), and sitting exactly on an
+    // intersection node lets it snap to the crossing road. Keep at
+    // least 40 m before the turn and 30 m after the previous turn.
+    const prevTurn = turns[turns.indexOf(turn) - 1];
+    const minIndex = prevTurn ? prevTurn.index : 0;
     let back = turn.index, acc = 0;
-    while (back > 0 && acc < 200) {
-      acc += dist(nodes.get(path[back - 1]), nodes.get(path[back]));
+    const segments = [];
+    while (back > minIndex && acc < 200) {
+      const segLen = dist(nodes.get(path[back - 1]), nodes.get(path[back]));
+      segments.push({ from: path[back - 1], to: path[back], len: segLen, start: acc });
+      acc += segLen;
       back--;
     }
-    const anchorNode = nodes.get(path[Math.max(back, turn.index - 1)]);
-    vias.push({ ...anchorNode, name: "通過", anchor: true });
-    vias.push({ ...turn.viaAfter, name: "通過" });
+    let anchorDist = Math.min(200, acc - 30);
+    anchorDist = Math.max(anchorDist, Math.min(40, acc));
+    let anchor = nodes.get(path[turn.index - 1]);
+    for (const seg of segments) {
+      if (anchorDist <= seg.start + seg.len) {
+        // anchorDist is measured back from the turn node.
+        anchor = pointAfter(nodes.get(seg.to), nodes.get(seg.from),
+          Math.max(0, anchorDist - seg.start));
+        break;
+      }
+    }
+    // An anchor closer than ~70 m to the turn can snap to the
+    // crossing road; the exit point alone is safer then.
+    if (acc >= 70) vias.push({ ...anchor, name: "通過", anchor: true });
+    vias.push({ ...exitPoint(turn), name: "通過" });
   }
   // Drop anchors that duplicate the previous point; turn exits are
   // always kept, they are what fixes the direction.
@@ -309,24 +405,13 @@ export function viaPointsFor(graph, result, maxTurns = 2) {
 // regexes into the same element shape buildGraph consumes; only
 // drivable ways and signal/named nodes are kept.
 export function parseOsmXml(xml) {
-  const elements = [];
-  const nodeRe = /<node id="(\d+)"[^>]* lat="([\d.-]+)" lon="([\d.-]+)"(\/>|>([\s\S]*?)<\/node>)/g;
-  let m;
-  while ((m = nodeRe.exec(xml))) {
-    const tags = {};
-    if (m[5]) {
-      for (const t of m[5].matchAll(/<tag k="([^"]+)" v="([^"]*)"\/>/g)) {
-        tags[t[1]] = t[2];
-      }
-    }
-    if (tags.highway === "traffic_signals" || tags.name) {
-      elements.push({ type: "node", id: m[1], lat: Number(m[2]), lon: Number(m[3]), tags });
-    }
-    elements.push({ type: "coord", id: m[1], lat: Number(m[2]), lon: Number(m[3]) });
-  }
-  const coords = new Map(
-    elements.filter((e) => e.type === "coord").map((e) => [e.id, e]));
+  // Ways first: only drivable ways matter, and only their nodes are
+  // kept. Urban extracts are mostly buildings/POIs; retaining every
+  // node was the bulk of the parse cost (Worker CPU, Error 1102).
+  const ways = [];
+  const needed = new Set();
   const wayRe = /<way id="(\d+)"[^>]*>([\s\S]*?)<\/way>/g;
+  let m;
   while ((m = wayRe.exec(xml))) {
     const tags = {};
     for (const t of m[2].matchAll(/<tag k="([^"]+)" v="([^"]*)"\/>/g)) {
@@ -334,14 +419,31 @@ export function parseOsmXml(xml) {
     }
     if (!DRIVABLE.has(tags.highway)) continue;
     const refs = [...m[2].matchAll(/<nd ref="(\d+)"\/>/g)].map((r) => r[1]);
-    const geometry = refs.map((r) => coords.get(r)).filter(Boolean)
-      .map((c) => ({ lat: c.lat, lon: c.lon }));
-    if (geometry.length >= 2) {
-      elements.push({ type: "way", id: m[1], nodes: refs, geometry, tags });
-    }
+    if (refs.length < 2) continue;
+    ways.push({ type: "way", id: m[1], nodes: refs, tags });
+    for (const r of refs) needed.add(r);
   }
-  return elements.filter((e) => e.type !== "coord")
-    .concat([...coords.values()].map((c) => ({ type: "node", ...c, tags: {} })));
+  const coords = new Map();
+  const elements = [];
+  const nodeRe = /<node id="(\d+)"[^>]* lat="([\d.-]+)" lon="([\d.-]+)"(\/>|>([\s\S]*?)<\/node>)/g;
+  while ((m = nodeRe.exec(xml))) {
+    if (!needed.has(m[1])) continue;
+    const tags = {};
+    if (m[5]) {
+      for (const t of m[5].matchAll(/<tag k="([^"]+)" v="([^"]*)"\/>/g)) {
+        tags[t[1]] = t[2];
+      }
+    }
+    const el = { type: "node", id: m[1], lat: Number(m[2]), lon: Number(m[3]), tags };
+    coords.set(m[1], el);
+    elements.push(el);
+  }
+  for (const way of ways) {
+    const geometry = way.nodes.map((r) => coords.get(r)).filter(Boolean)
+      .map((c) => ({ lat: c.lat, lon: c.lon }));
+    if (geometry.length >= 2) elements.push({ ...way, geometry });
+  }
+  return elements;
 }
 
 export async function fetchLeftApproachVias(dest, radius = 850, origin = null) {
@@ -354,7 +456,7 @@ export async function fetchLeftApproachVias(dest, radius = 850, origin = null) {
         ? Math.round(Math.atan2(origin.lat - dest.lat, origin.lon - dest.lon) / (Math.PI / 4))
         : 9;
       cacheKey = new Request(
-        `https://left-approach.invalid/${dest.lat.toFixed(3)},${dest.lon.toFixed(3)}/${oct}`
+        `https://left-approach.invalid/v3/${dest.lat.toFixed(3)},${dest.lon.toFixed(3)}/${oct}`
       );
       const hit = await caches.default.match(cacheKey);
       if (hit) return await hit.json();
@@ -372,7 +474,11 @@ export async function fetchLeftApproachVias(dest, radius = 850, origin = null) {
       cf: { cacheTtl: 86400, cacheEverything: true },
     });
   if (!response.ok) throw new Error(`OSM API ${response.status}`);
-  const graph = buildGraph(parseOsmXml(await response.text()));
+  const xml = await response.text();
+  // CPU guard (Error 1102): refuse oversized map extracts; the caller
+  // falls back to the normal route with an explicit note.
+  if (xml.length > 8000000) throw new Error("OSM extract too large");
+  const graph = buildGraph(parseOsmXml(xml));
   const result = findLeftApproach(graph, dest, radius * 0.65, origin);
   if (!result) return null;
   const out = { vias: viaPointsFor(graph, result), turns: result.turns };
