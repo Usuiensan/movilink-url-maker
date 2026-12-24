@@ -657,6 +657,24 @@ test("GET /api/parking-tile rejects out-of-range tiles", async () => {
   }
 });
 
+test("GET /api/intersection-tile rejects out-of-range tiles", async () => {
+  for (const path of ["/api/intersection-tile/11/0/0.pbf",
+                      "/api/intersection-tile/17/0/0.pbf",
+                      "/api/intersection-tile/16/99999/0.pbf"]) {
+    const res = await worker.fetch(new Request("https://go.usuiensan.dev" + path));
+    assert.equal(res.status, 404, path);
+  }
+});
+
+test("grid page has intersection name overlay", async () => {
+  const res = await worker.fetch(
+    new Request("https://go.usuiensan.dev/mapcode-grid"));
+  const html = await res.text();
+  assert.match(html, /id="showIntersection"/);
+  assert.match(html, /\/api\/intersection-tile\//);
+  assert.match(html, /OpenStreetMap contributors/);
+});
+
 test("GET /api/base-tile rejects out-of-range tiles and proxies OSM", async () => {
   for (const path of ["/api/base-tile/osm/20/0/0.png",
                       "/api/base-tile/osmja/16/99999/0.png",

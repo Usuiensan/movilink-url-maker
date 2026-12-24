@@ -22,6 +22,11 @@ import {
   fetchBaseTile,
   BASE_TILE_CACHE_CONTROL,
 } from "./base-tile.js";
+import {
+  fetchIntersectionTile,
+  INTERSECTION_TILE_MIN_Z,
+  INTERSECTION_TILE_MAX_Z,
+} from "./intersection-tile.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -172,6 +177,37 @@ export default {
           return new Response("Not Found", { status: 404 });
         }
         const tile = await fetchParkingTile(z, x, y, env);
+        if (tile === null) {
+          return new Response("Not Found", {
+            status: 404,
+            headers: { "Cache-Control": "public, max-age=3600" },
+          });
+        }
+        return new Response(tile, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.mapbox-vector-tile",
+            "Cache-Control": "public, max-age=604800",
+          },
+        });
+      }
+
+      // 交差点名タイル（OpenStreetMap、VM102で生成・配信）。
+      // 月次程度の更新なのでキャッシュは1週間まで。
+      const intersectionTileMatch = url.pathname.match(
+        /^\/api\/intersection-tile\/(\d+)\/(\d+)\/(\d+)\.pbf$/
+      );
+      if (intersectionTileMatch && request.method === "GET") {
+        const z = Number(intersectionTileMatch[1]);
+        const x = Number(intersectionTileMatch[2]);
+        const y = Number(intersectionTileMatch[3]);
+        if (
+          z < INTERSECTION_TILE_MIN_Z || z > INTERSECTION_TILE_MAX_Z ||
+          x >= 2 ** z || y >= 2 ** z
+        ) {
+          return new Response("Not Found", { status: 404 });
+        }
+        const tile = await fetchIntersectionTile(z, x, y, env);
         if (tile === null) {
           return new Response("Not Found", {
             status: 404,
