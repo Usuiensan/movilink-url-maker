@@ -799,8 +799,21 @@ const MAPCODE_PAGE_STYLE = `
     body { margin: 0; padding: 24px; background: Canvas; color: CanvasText; }
     main { max-width: 560px; margin: 0 auto; }
     h1 { font-size: 1.4rem; margin: 0 0 8px; overflow-wrap: anywhere; }
+    h2 { font-size: 1.05rem; margin: 28px 0 4px; }
+    .lead { margin: 0 0 16px; line-height: 1.7; overflow-wrap: anywhere; }
     .sub { margin: 0 0 20px; opacity: .8; line-height: 1.6; overflow-wrap: anywhere; }
+    .info { margin: 0 0 8px; padding: 4px 16px; border-radius: 10px; border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); }
+    .info div { display: grid; grid-template-columns: 8.5rem 1fr; gap: 8px; padding: 8px 0; }
+    .info div + div { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
+    .info dt { opacity: .65; }
+    .info dd { margin: 0; overflow-wrap: anywhere; }
+    .info dd small { display: block; opacity: .65; margin-top: 2px; }
+    @media (max-width: 480px) { .info div { grid-template-columns: 6.8rem 1fr; } }
+    .group-desc { margin: 0 0 4px; font-size: .9rem; opacity: .7; line-height: 1.5; }
     .open { display: block; margin: 12px 0; padding: 14px 18px; border-radius: 10px; text-align: center; text-decoration: none; font-weight: 700; background: ButtonFace; color: ButtonText; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
+    a.open { text-align: left; }
+    .btn-title { display: block; }
+    .btn-desc { display: block; margin-top: 4px; font-weight: 400; font-size: .88rem; line-height: 1.5; opacity: .75; }
     .note { margin-top: 16px; font-size: .9rem; opacity: .7; line-height: 1.5; }
     .qr { display: block; box-sizing: border-box; width: min(272px, 100%); height: auto; margin: 32px auto; padding: 16px; background: white; }
     input { box-sizing: border-box; width: 100%; padding: 14px; font-size: 1.1rem; border-radius: 10px; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); background: Canvas; color: CanvasText; }
@@ -816,21 +829,50 @@ function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
   const appleMap = `https://maps.apple.com/?ll=${encodeURIComponent(coord)}&q=${encodeURIComponent(point.name)}`;
   const routePage = makePublicUrl(route);
   const leftRoutePage = `${routePage}&left=1`;
-  const buttons = [
-    ["Googleマップをマップとして開く", googleMap],
-    ["Googleマップをルートとして開く", links.googleMaps],
-    ["moviLink目的地として開く", links.movilink],
-    ["ストリートビューで開く", streetView],
-    ["ルート選択画面を開く（go.usuiensan.dev）", routePage],
-    ["目的地左寄せモードで開く", leftRoutePage],
-    ["グリッドマップで確認", links.grid],
-    ["Appleマップをマップとして開く", appleMap],
-    ["Appleマップをルートとして開く", links.appleMaps],
-    ["Yahoo!カーナビで開く", links.yahooCarnavi],
-    ["カーナビタイムで開く", links.carnavitime],
+  // Grouped by what the visitor wants to do, with a plain-language
+  // description under each button so first-time visitors can tell
+  // "just look at the place" apart from "navigate there".
+  const groups = [
+    ["場所を見る", "地図や写真で、この場所がどこかを確認します。", [
+      ["Googleマップで場所を見る", googleMap,
+        "地図上にピンを表示します。周辺を確認したいときに。"],
+      ["ストリートビューで現地を見る", streetView,
+        "道路から撮影した写真で、現地の様子を確認できます。"],
+      ["Appleマップで場所を見る", appleMap,
+        "iPhone・Macのマップでピンを表示します。"],
+    ]],
+    ["ここへ行く", "現在地からこの場所までの経路案内・カーナビを開始します。", [
+      ["Googleマップで経路案内", links.googleMaps,
+        "現在地からこの場所までの道順を表示します。"],
+      ["moviLinkを目的地に設定", links.movilink,
+        "カーナビアプリ「moviLink」で、この場所を目的地にします。"],
+      ["Appleマップで経路案内", links.appleMaps,
+        "現在地からこの場所までの道順を表示します。"],
+      ["Yahoo!カーナビで案内", links.yahooCarnavi,
+        "カーナビアプリ「Yahoo!カーナビ」で案内を開始します。"],
+      ["カーナビタイムで案内", links.carnavitime,
+        "カーナビアプリ「カーナビタイム」で案内を開始します。"],
+    ]],
+    ["詳しく確認・その他の開き方", "出発地の指定や、周辺情報の重ね表示など。", [
+      ["ルート選択画面を開く", routePage,
+        "出発地・経由地を指定して、使うナビアプリを選べる画面です。"],
+      ["目的地が左側に来るルートで開く（左寄せ）", leftRoutePage,
+        "到着時に目的地が道路の左側になるよう回り込む経由地を足します。車の乗り降りに便利です。"],
+      ["グリッドマップで詳しく確認", links.grid,
+        "住居表示・駐車規制などを地図に重ねて確認できる画面です。"],
+    ]],
   ]
-    .filter(([, href]) => href)
-    .map(([label, href]) => `<a class="open" href="${escapeHtml(href)}">${label}</a>`)
+    .map(([title, desc, items]) => {
+      const buttons = items
+        .filter(([, href]) => href)
+        .map(([label, href, note]) =>
+          `<a class="open" href="${escapeHtml(href)}"><span class="btn-title">${label}</span><span class="btn-desc">${note}</span></a>`)
+        .join("\n    ");
+      return buttons
+        ? `<h2>${title}</h2>\n    <p class="group-desc">${desc}</p>\n    ${buttons}`
+        : "";
+    })
+    .filter(Boolean)
     .join("\n    ");
   const html = `<!doctype html>
 <html lang="ja">
@@ -838,16 +880,22 @@ function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>MAPCODE ${escapeHtml(decoded.code)} を開く</title>
+  <title>MAPCODE ${escapeHtml(decoded.code)} の場所を開く</title>
   <style>${MAPCODE_PAGE_STYLE}</style>
 </head>
 <body>
   <main>
-    <h1>MAPCODE ${escapeHtml(decoded.code)}</h1>
-    <p class="sub">${escapeHtml(point.name)}<br>座標: ${escapeHtml(coord)}<br>Plus Code: ${escapeHtml(codes.plusCode)}</p>
-    ${buttons}
-    <img class="qr" src="${makeQrDataUri(links.movilink)}" alt="moviLink URIのQRコード" width="240" height="240">
-    <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>
+    <h1>この場所を開く</h1>
+    <p class="lead">マップコード「${escapeHtml(decoded.code)}」が示す場所を、各種の地図・ナビアプリで開くページです。<br>見たいだけなら「場所を見る」、向かうなら「ここへ行く」から選んでください。</p>
+    <dl class="info">
+      <div><dt>場所の名前・目安</dt><dd>${escapeHtml(point.name)}<small>リンクに付けられた名前、または最寄りの住所です。</small></dd></div>
+      <div><dt>マップコード</dt><dd>${escapeHtml(decoded.code)}<small>数字で場所を表すコード（デンソー方式）です。</small></dd></div>
+      <div><dt>緯度・経度</dt><dd>${escapeHtml(coord)}</dd></div>
+      <div><dt>Plus Code</dt><dd>${escapeHtml(codes.plusCode)}<small>Googleマップ等で使える、もう一つの位置コードです。</small></dd></div>
+    </dl>
+    ${groups}
+    <img class="qr" src="${makeQrDataUri(links.movilink)}" alt="moviLinkでこの場所を目的地に開くQRコード" width="240" height="240">
+    <p class="note">QRコードをスマホで読み取ると、カーナビアプリ「moviLink」でこの場所を目的地に開けます。各ボタンは、対応するアプリが入った端末で使ってください。</p>
   </main>
 </body>
 </html>`;
@@ -870,7 +918,7 @@ function mapcodeInputPageResponse(headOnly = false) {
 <body>
   <main>
     <h1>マップコードで開く</h1>
-    <p class="sub">マップコードを入力すると、Googleマップ（マップ／ルート）・moviLink・ストリートビュー等で開く選択画面を表示します。<br>URL形式: mapcode.usuiensan.dev/790875*55</p>
+    <p class="sub">マップコード（数字で場所を表すコード）を入力すると、その場所をGoogleマップ・ストリートビュー・カーナビアプリ等で開く選択画面を表示します。<br>URL形式: mapcode.usuiensan.dev/790875*55</p>
     <input id="code" inputmode="numeric" autocomplete="off" placeholder="例: 790875*55 / 57 413 872*65">
     <button class="open" id="go" type="button">開く</button>
     <script>

@@ -784,27 +784,33 @@ test("GET mapcode.usuiensan.dev/790875*55 shows opening choices", async () => {
   assert.equal(res.status, 200);
   const html = await res.text();
   // 790 875*55 cell centre.
-  assert.match(html, /MAPCODE 790 875\*55/);
+  assert.match(html, /マップコード「790 875\*55」/);
   assert.match(html, /35\.727975,139\.706503/);
+  // Plain-language intro and groups for first-time visitors.
+  assert.match(html, /見たいだけなら「場所を見る」、向かうなら「ここへ行く」/);
+  assert.match(html, /<h2>場所を見る<\/h2>/);
+  assert.match(html, /<h2>ここへ行く<\/h2>/);
+  assert.match(html, /<h2>詳しく確認・その他の開き方<\/h2>/);
+  assert.match(html, /緯度・経度/);
   // Google Maps as map / as route, moviLink destination, Street View.
-  assert.match(html, /Googleマップをマップとして開く/);
+  assert.match(html, /Googleマップで場所を見る/);
   assert.match(html, /google\.com\/maps\/search\/\?api=1&amp;query=35\.727975%2C139\.706503/);
-  assert.match(html, /Googleマップをルートとして開く/);
+  assert.match(html, /Googleマップで経路案内/);
   assert.match(html, /google\.com\/maps\/dir\/\?api=1&amp;travelmode=driving&amp;destination=35\.727975%2C139\.706503/);
-  assert.match(html, /moviLink目的地として開く/);
+  assert.match(html, /moviLinkを目的地に設定/);
   const target = html.match(/href="(https:\/\/d1vi1on7fqof1y\.cloudfront\.net\/\?[^"]+)"/)?.[1];
   assert.ok(target);
   assert.equal(
     Buffer.from(target.slice(target.indexOf("?") + 1), "base64").toString("utf8"),
     "rpn=テスト地点&dest[0]_lat=35.727975&dest[0]_lon=139.706503&dest[0]_pn=テスト地点"
   );
-  assert.match(html, /ストリートビューで開く/);
+  assert.match(html, /ストリートビューで現地を見る/);
   assert.match(html, /map_action=pano&amp;viewpoint=35\.727975%2C139\.706503/);
   // Same choices as /route, plus grid check.
-  assert.match(html, /グリッドマップで確認/);
-  assert.match(html, /Appleマップをマップとして開く/);
-  assert.match(html, /Yahoo!カーナビで開く/);
-  assert.match(html, /カーナビタイムで開く/);
+  assert.match(html, /グリッドマップで詳しく確認/);
+  assert.match(html, /Appleマップで場所を見る/);
+  assert.match(html, /Yahoo!カーナビで案内/);
+  assert.match(html, /カーナビタイムで案内/);
 });
 
 test("mapcode path accepts spaced, zoned and slash forms", async () => {
