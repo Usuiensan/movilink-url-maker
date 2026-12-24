@@ -812,6 +812,8 @@ test("GET mapcode.usuiensan.dev/790875*55 shows opening choices", async () => {
   assert.match(html, /<h2>ここへ行く<\/h2>/);
   assert.match(html, /<h2>詳しく確認・その他の開き方<\/h2>/);
   assert.match(html, /緯度・経度/);
+  assert.match(html, /カーナビで多く用いられる、場所を示すコードです。/);
+  assert.doesNotMatch(html, /数字で場所を表すコード/);
   // Google Maps as map / as route, moviLink destination, Street View.
   assert.match(html, /Googleマップで場所を見る/);
   assert.match(html, /google\.com\/maps\/search\/\?api=1&amp;query=35\.727975%2C139\.706503/);
@@ -854,7 +856,9 @@ test("mapcode path accepts spaced, zoned and slash forms", async () => {
 test("mapcode host root is an input page and invalid codes are rejected", async () => {
   const root = await worker.fetch(new Request("https://mapcode.usuiensan.dev/"));
   assert.equal(root.status, 200);
-  assert.match(await root.text(), /マップコードで開く/);
+  const rootHtml = await root.text();
+  assert.match(rootHtml, /マップコードで開く/);
+  assert.match(rootHtml, /マップコード（カーナビで多く用いられる、場所を示すコード）を入力すると/);
 
   const bad = await worker.fetch(new Request(
     "https://mapcode.usuiensan.dev/999999_99"));

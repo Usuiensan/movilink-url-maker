@@ -926,7 +926,7 @@ function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
     <p class="lead">マップコード「${escapeHtml(decoded.code)}」が示す場所を、各種の地図・ナビアプリで開くページです。<br>見たいだけなら「場所を見る」、向かうなら「ここへ行く」から選んでください。</p>
     <dl class="info">
       <div><dt>場所の名前・目安</dt><dd>${escapeHtml(point.name)}<small>リンクに付けられた名前、または最寄りの住所です。</small></dd></div>
-      <div><dt>マップコード</dt><dd>${escapeHtml(decoded.code)}<small>数字で場所を表すコード（デンソー方式）です。</small></dd></div>
+      <div><dt>マップコード</dt><dd>${escapeHtml(decoded.code)}<small>カーナビで多く用いられる、場所を示すコードです。</small></dd></div>
       <div><dt>緯度・経度</dt><dd>${escapeHtml(coord)}</dd></div>
       <div><dt>Plus Code</dt><dd>${escapeHtml(codes.plusCode)}<small>Googleマップ等で使える、もう一つの位置コードです。</small></dd></div>
     </dl>
@@ -955,7 +955,7 @@ function mapcodeInputPageResponse(headOnly = false) {
 <body>
   <main>
     <h1>マップコードで開く</h1>
-    <p class="sub">マップコード（数字で場所を表すコード）を入力すると、その場所をGoogleマップ・ストリートビュー・カーナビアプリ等で開く選択画面を表示します。<br>URL形式: mapcode.usuiensan.dev/790875*55</p>
+    <p class="sub">マップコード（カーナビで多く用いられる、場所を示すコード）を入力すると、その場所をGoogleマップ・ストリートビュー・カーナビアプリ等で開く選択画面を表示します。<br>URL形式: mapcode.usuiensan.dev/790875*55</p>
     <input id="code" inputmode="numeric" autocomplete="off" placeholder="例: 790875*55 / 57 413 872*65">
     <button class="open" id="go" type="button">開く</button>
     <script>
