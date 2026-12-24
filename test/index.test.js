@@ -560,3 +560,20 @@ test("GET /api/jusho rejects invalid coordinates and reports no data", async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("chiban tileId and formatChiban", async () => {
+  const { tileId, formatChiban } = await import("../src/chiban.js");
+  // z16 tile containing 秋葉原UDX, verified against MojMap_amx_2024.pmtiles
+  assert.equal(tileId(16, 58212, 25802), 4696874035);
+  assert.equal(formatChiban("千代田区_外神田_４丁目__", "153"),
+    "千代田区外神田４丁目 153");
+  assert.equal(formatChiban("京都市伏見区_下鳥羽城ノ越町___", "300-5"),
+    "京都市伏見区下鳥羽城ノ越町 300-5");
+});
+
+test("GET /api/chiban rejects invalid coordinates", async () => {
+  const bad = await worker.fetch(new Request(
+    "https://go.usuiensan.dev/api/chiban?lat=91&lon=139"
+  ));
+  assert.equal(bad.status, 400);
+});

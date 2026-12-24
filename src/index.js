@@ -4,6 +4,7 @@ import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 import { fetchLeftApproachVias } from "./left-approach.js";
 import { lookupJusho } from "./jusho.js";
+import { lookupChiban } from "./chiban.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -38,7 +39,8 @@ export default {
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
           return jsonResponse({ error: "lat and lon are required" }, 400);
         }
-        return jsonResponse(await reverseInfo(lat, lon));
+        return jsonResponse(await reverseInfo(lat, lon), 200,
+          { "Cache-Control": "public, max-age=86400" });
       }
 
       if (url.pathname === "/api/jusho" && request.method === "GET") {
@@ -50,7 +52,20 @@ export default {
         ) {
           return jsonResponse({ error: "valid lat and lon are required" }, 400);
         }
-        return jsonResponse(await lookupJusho(lat, lon));
+        return jsonResponse(await lookupJusho(lat, lon), 200,
+          { "Cache-Control": "public, max-age=3600" });
+      }
+
+      if (url.pathname === "/api/chiban" && request.method === "GET") {
+        const lat = Number(url.searchParams.get("lat"));
+        const lon = Number(url.searchParams.get("lon"));
+        if (
+          !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+          !Number.isFinite(lon) || lon < -180 || lon > 180
+        ) {
+          return jsonResponse({ error: "valid lat and lon are required" }, 400);
+        }
+        return jsonResponse(await lookupChiban(lat, lon));
       }
 
       if (
@@ -516,6 +531,7 @@ function validatePoint(latValue, lonValue, nameValue) {
 // key cannot be embedded in this Worker). Results are cached per
 // ~100m cell, and any failure keeps the placeholder name.
 const reverseNameCache = new Map();
+const reverseInflight = new Map();
 
 function isPlaceholderName(name) {
   return name === "目的地" || /^[0-9]+( [0-9]{3}){0,2}\*[0-9]{2}$/.test(name);
@@ -541,26 +557,57 @@ async function reverseName(lat, lon) {
 // municipality + town/chome (+ house number), road is the street name
 // (通り名) when OSM has one. The grid page shows address/road on hover.
 async function reverseInfo(lat, lon) {
-  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  // ~11m cell: the grid page hovers cell by cell, so every layer of cache
+  // (browser, edge Cache API, in-isolate, Nominatim cf cache) must key on
+  // the cell, not the raw coordinates, or each mousemove is a cold fetch.
+  const clat = lat.toFixed(4), clon = lon.toFixed(4);
+  const key = `${clat},${clon}`;
   if (reverseNameCache.has(key)) return reverseNameCache.get(key);
-  let info = { name: null, address: null, road: null };
-  try {
-    const url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
-      `&lat=${lat}&lon=${lon}&zoom=18&accept-language=ja`;
-    const response = await fetch(url, {
-      headers: { "User-Agent": "go.usuiensan.dev route naming (personal)" },
-      signal: AbortSignal.timeout(5000),
-      cf: { cacheTtl: 86400, cacheEverything: true },
-    });
-    if (response.ok) {
-      const data = await response.json();
-      info = composeAddressInfo(data.address || {});
+  if (reverseInflight.has(key)) return reverseInflight.get(key);
+  const promise = (async () => {
+    const cacheKey = new Request(
+      `https://go.usuiensan.dev/api/reverse?lat=${clat}&lon=${clon}`);
+    try {
+      const hit = await caches.default.match(cacheKey);
+      if (hit) return await hit.json();
+    } catch { /* Cache API unavailable (tests); fall through */ }
+    let info = { name: null, address: null, road: null };
+    try {
+      const url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
+        `&lat=${clat}&lon=${clon}&zoom=18&accept-language=ja`;
+      const response = await fetch(url, {
+        headers: { "User-Agent": "go.usuiensan.dev route naming (personal)" },
+        signal: AbortSignal.timeout(5000),
+        cf: { cacheTtl: 86400, cacheEverything: true },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        info = composeAddressInfo(data.address || {});
+      }
+    } catch {
+      info = { name: null, address: null, road: null };
     }
-  } catch {
-    info = { name: null, address: null, road: null };
-  }
-  if (info.name) reverseNameCache.set(key, info);
-  return info;
+    if (info.name) {
+      reverseNameCache.set(key, info);
+      if (reverseNameCache.size > 2000) {
+        reverseNameCache.delete(reverseNameCache.keys().next().value);
+      }
+      try {
+        await caches.default.put(cacheKey, new Response(JSON.stringify(info), {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=86400",
+          },
+        }));
+      } catch { /* best effort */ }
+    }
+    return info;
+  })();
+  reverseInflight.set(key, promise);
+  promise.finally(() => {
+    if (reverseInflight.get(key) === promise) reverseInflight.delete(key);
+  });
+  return promise;
 }
 
 function composeAddressInfo(address) {
@@ -619,9 +666,9 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
   });
 }
