@@ -777,3 +777,63 @@ test("POST /api/movilink links include the grid check URL", async () => {
   assert.equal(result.links.grid,
     "https://go.usuiensan.dev/mapcode-grid?lat=35.464849&lon=139.623076&z=17&mode=none&jusho=1&parking=72");
 });
+
+test("GET mapcode.usuiensan.dev/790875*55 shows opening choices", async () => {
+  const res = await worker.fetch(new Request(
+    "https://mapcode.usuiensan.dev/790875*55?name=テスト地点"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  // 790 875*55 cell centre.
+  assert.match(html, /MAPCODE 790 875\*55/);
+  assert.match(html, /35\.727975,139\.706503/);
+  // Google Maps as map / as route, moviLink destination, Street View.
+  assert.match(html, /Googleマップをマップとして開く/);
+  assert.match(html, /google\.com\/maps\/search\/\?api=1&amp;query=35\.727975%2C139\.706503/);
+  assert.match(html, /Googleマップをルートとして開く/);
+  assert.match(html, /google\.com\/maps\/dir\/\?api=1&amp;travelmode=driving&amp;destination=35\.727975%2C139\.706503/);
+  assert.match(html, /moviLink目的地として開く/);
+  const target = html.match(/href="(https:\/\/d1vi1on7fqof1y\.cloudfront\.net\/\?[^"]+)"/)?.[1];
+  assert.ok(target);
+  assert.equal(
+    Buffer.from(target.slice(target.indexOf("?") + 1), "base64").toString("utf8"),
+    "rpn=テスト地点&dest[0]_lat=35.727975&dest[0]_lon=139.706503&dest[0]_pn=テスト地点"
+  );
+  assert.match(html, /ストリートビューで開く/);
+  assert.match(html, /map_action=pano&amp;viewpoint=35\.727975%2C139\.706503/);
+  // Same choices as /route, plus grid check.
+  assert.match(html, /グリッドマップで確認/);
+  assert.match(html, /Appleマップをマップとして開く/);
+  assert.match(html, /Yahoo!カーナビで開く/);
+  assert.match(html, /カーナビタイムで開く/);
+});
+
+test("mapcode path accepts spaced, zoned and slash forms", async () => {
+  for (const path of [
+    "https://mapcode.usuiensan.dev/790%20875*55?name=x",
+    "https://mapcode.usuiensan.dev/790/875*55?name=x",
+    "https://mapcode.usuiensan.dev/57%20413%20872*65?name=x",
+    "https://go.usuiensan.dev/790875*55?name=x",
+  ]) {
+    const res = await worker.fetch(new Request(path));
+    assert.equal(res.status, 200, path);
+    assert.match(await res.text(), /を開く|MAPCODE/);
+  }
+  const zoned = await worker.fetch(new Request(
+    "https://mapcode.usuiensan.dev/57%20413%20872*65?name=x"));
+  assert.match(await zoned.text(), /MAPCODE 57 413 872\*65/);
+});
+
+test("mapcode host root is an input page and invalid codes are rejected", async () => {
+  const root = await worker.fetch(new Request("https://mapcode.usuiensan.dev/"));
+  assert.equal(root.status, 200);
+  assert.match(await root.text(), /マップコードで開く/);
+
+  const bad = await worker.fetch(new Request(
+    "https://mapcode.usuiensan.dev/999999_99"));
+  assert.equal(bad.status, 400);
+  assert.match(await bad.text(), /マップコードが無効です/);
+
+  // Non-mapcode paths on go host stay 404.
+  const nf = await worker.fetch(new Request("https://go.usuiensan.dev/nope"));
+  assert.equal(nf.status, 404);
+});

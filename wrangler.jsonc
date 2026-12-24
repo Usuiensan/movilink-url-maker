@@ -7,6 +7,10 @@
     {
       "pattern": "go.usuiensan.dev",
       "custom_domain": true
+    },
+    {
+      "pattern": "mapcode.usuiensan.dev",
+      "custom_domain": true
     }
   ]
 }

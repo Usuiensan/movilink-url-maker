@@ -32,6 +32,14 @@ export default {
     const url = new URL(request.url);
 
     try {
+      // mapcode.usuiensan.dev serves only the mapcode choice pages.
+      if (
+        url.hostname === "mapcode.usuiensan.dev" &&
+        (request.method === "GET" || request.method === "HEAD")
+      ) {
+        return await mapcodeChoiceResponse(url, request.method === "HEAD");
+      }
+
       if (url.pathname === "/api/movilink" && request.method === "POST") {
         const body = await request.json();
         const route = parseBodyRoute(body);
@@ -204,6 +212,16 @@ export default {
             "Cache-Control": BASE_TILE_CACHE_CONTROL,
           },
         });
+      }
+
+      // mapcode.usuiensan.dev/<マップコード> (e.g. /790875*55): choice
+      // page for opening that point as a map, as a route, as a moviLink
+      // destination, in Street View, etc. The same path form also works
+      // on go.usuiensan.dev. Spaced / zoned forms are accepted, with
+      // spaces percent-encoded or written as "/" separators.
+      if (request.method === "GET" || request.method === "HEAD") {
+        const mapcodePage = await mapcodeChoiceResponse(url, request.method === "HEAD");
+        if (mapcodePage) return mapcodePage;
       }
 
       if (
@@ -728,6 +746,174 @@ function launchPageResponse(route, headOnly = false) {
   };
 
   return new Response(headOnly ? null : html, { status: 200, headers });
+}
+
+// Returns a Response for mapcode-host requests and for mapcode-shaped
+// paths on any host, or null when the path is not mapcode-shaped (so the
+// normal routing / 404 handling applies). On the mapcode host every
+// non-root path is treated as a mapcode attempt and invalid codes are
+// rejected explicitly instead of a bare 404.
+async function mapcodeChoiceResponse(url, headOnly = false) {
+  const isMapcodeHost = url.hostname === "mapcode.usuiensan.dev";
+  let raw;
+  try {
+    raw = decodeURIComponent(url.pathname).replace(/^\/+|\/+$/g, "");
+  } catch {
+    raw = url.pathname.replace(/^\/+|\/+$/g, "");
+  }
+  if (!raw) {
+    return isMapcodeHost ? mapcodeInputPageResponse(headOnly) : null;
+  }
+  // "57/413/872*65" style separators count as spaces.
+  const candidate = raw.replaceAll("/", " ").trim();
+  const looksLikeMapcode = /^[\d\s]+([*_]\d{1,2})?$/.test(candidate);
+  if (!isMapcodeHost && !looksLikeMapcode) return null;
+
+  const decoded = decodeDensoMapcode(candidate);
+  if (!decoded) {
+    return mapcodeInvalidPageResponse(raw, headOnly);
+  }
+  const nameParam = url.searchParams.get("name");
+  const point = validatePoint(
+    decoded.lat.toFixed(6),
+    decoded.lon.toFixed(6),
+    nameParam && nameParam.trim() ? nameParam : decoded.code
+  );
+  const route = { name: point.name, from: null, points: [point] };
+  await resolvePlaceholderNames(route);
+  return mapcodeChoicePageResponse(route, decoded, headOnly);
+}
+
+function mapcodePageHeaders() {
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
+
+const MAPCODE_PAGE_STYLE = `
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 24px; background: Canvas; color: CanvasText; }
+    main { max-width: 560px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 8px; overflow-wrap: anywhere; }
+    .sub { margin: 0 0 20px; opacity: .8; line-height: 1.6; overflow-wrap: anywhere; }
+    .open { display: block; margin: 12px 0; padding: 14px 18px; border-radius: 10px; text-align: center; text-decoration: none; font-weight: 700; background: ButtonFace; color: ButtonText; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
+    .note { margin-top: 16px; font-size: .9rem; opacity: .7; line-height: 1.5; }
+    .qr { display: block; box-sizing: border-box; width: min(272px, 100%); height: auto; margin: 32px auto; padding: 16px; background: white; }
+    input { box-sizing: border-box; width: 100%; padding: 14px; font-size: 1.1rem; border-radius: 10px; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); background: Canvas; color: CanvasText; }
+    button.open { width: 100%; cursor: pointer; font-size: 1rem; }`;
+
+function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
+  const point = route.points[0];
+  const links = makeAppLinks(route);
+  const coord = coordPair(point);
+  const codes = getLocationCodes(point);
+  const googleMap = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coord)}`;
+  const streetView = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${encodeURIComponent(coord)}`;
+  const appleMap = `https://maps.apple.com/?ll=${encodeURIComponent(coord)}&q=${encodeURIComponent(point.name)}`;
+  const routePage = makePublicUrl(route);
+  const leftRoutePage = `${routePage}&left=1`;
+  const buttons = [
+    ["Googleマップをマップとして開く", googleMap],
+    ["Googleマップをルートとして開く", links.googleMaps],
+    ["moviLink目的地として開く", links.movilink],
+    ["ストリートビューで開く", streetView],
+    ["ルート選択画面を開く（go.usuiensan.dev）", routePage],
+    ["目的地左寄せモードで開く", leftRoutePage],
+    ["グリッドマップで確認", links.grid],
+    ["Appleマップをマップとして開く", appleMap],
+    ["Appleマップをルートとして開く", links.appleMaps],
+    ["Yahoo!カーナビで開く", links.yahooCarnavi],
+    ["カーナビタイムで開く", links.carnavitime],
+  ]
+    .filter(([, href]) => href)
+    .map(([label, href]) => `<a class="open" href="${escapeHtml(href)}">${label}</a>`)
+    .join("\n    ");
+  const html = `<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>MAPCODE ${escapeHtml(decoded.code)} を開く</title>
+  <style>${MAPCODE_PAGE_STYLE}</style>
+</head>
+<body>
+  <main>
+    <h1>MAPCODE ${escapeHtml(decoded.code)}</h1>
+    <p class="sub">${escapeHtml(point.name)}<br>座標: ${escapeHtml(coord)}<br>Plus Code: ${escapeHtml(codes.plusCode)}</p>
+    ${buttons}
+    <img class="qr" src="${makeQrDataUri(links.movilink)}" alt="moviLink URIのQRコード" width="240" height="240">
+    <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>
+  </main>
+</body>
+</html>`;
+  return new Response(headOnly ? null : html, {
+    status: 200,
+    headers: mapcodePageHeaders(),
+  });
+}
+
+function mapcodeInputPageResponse(headOnly = false) {
+  const html = `<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>マップコードで開く</title>
+  <style>${MAPCODE_PAGE_STYLE}</style>
+</head>
+<body>
+  <main>
+    <h1>マップコードで開く</h1>
+    <p class="sub">マップコードを入力すると、Googleマップ（マップ／ルート）・moviLink・ストリートビュー等で開く選択画面を表示します。<br>URL形式: mapcode.usuiensan.dev/790875*55</p>
+    <input id="code" inputmode="numeric" autocomplete="off" placeholder="例: 790875*55 / 57 413 872*65">
+    <button class="open" id="go" type="button">開く</button>
+    <script>
+      var go = function () {
+        var v = document.getElementById("code").value.trim();
+        if (v) location.href = "/" + encodeURIComponent(v);
+      };
+      document.getElementById("go").addEventListener("click", go);
+      document.getElementById("code").addEventListener("keydown", function (e) {
+        if (e.key === "Enter") go();
+      });
+    </script>
+  </main>
+</body>
+</html>`;
+  return new Response(headOnly ? null : html, {
+    status: 200,
+    headers: mapcodePageHeaders(),
+  });
+}
+
+function mapcodeInvalidPageResponse(raw, headOnly = false) {
+  const html = `<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>マップコードが無効です</title>
+  <style>${MAPCODE_PAGE_STYLE}</style>
+</head>
+<body>
+  <main>
+    <h1>マップコードが無効です</h1>
+    <p class="sub">「${escapeHtml(raw)}」はマップコードとして解読できませんでした。<br>形式の例: 790875*55 / 790 875*55 / 57 413 872*65（ゾーン付き）</p>
+    <a class="open" href="https://mapcode.usuiensan.dev/">マップコードを入力し直す</a>
+  </main>
+</body>
+</html>`;
+  return new Response(headOnly ? null : html, {
+    status: 400,
+    headers: mapcodePageHeaders(),
+  });
 }
 
 function makeQrDataUri(value) {
