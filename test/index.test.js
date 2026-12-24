@@ -678,15 +678,23 @@ test("GET /api/parking-tile proxies VM102 tile", async () => {
   }
 });
 
-test("GET / serves the grid link generator", async () => {
+test("GET / serves the route/destination link generator", async () => {
   for (const path of ["/", "/link"]) {
     const res = await worker.fetch(new Request("https://go.usuiensan.dev" + path));
     assert.equal(res.status, 200, path);
     const html = await res.text();
-    assert.match(html, /グリッドマップ リンク生成/);
-    assert.match(html, /id="result"/);
-    assert.match(html, /data-codes="72"/);
+    assert.match(html, /ルート・目的地リンク生成/);
+    // The three main links: route display, destination Google Maps,
+    // Street View. Grid link is auxiliary only.
+    assert.match(html, /id="routeUrl"/);
+    assert.match(html, /id="gmapsUrl"/);
+    assert.match(html, /id="svUrl"/);
+    assert.match(html, /map_action=pano&viewpoint=/);
+    assert.match(html, /google\.com\/maps\/search/);
+    assert.match(html, /id="left"/);
     assert.match(html, /\/api\/point/);
+    assert.match(html, /\/api\/movilink/);
+    assert.doesNotMatch(html, /グリッドマップ リンク生成/);
   }
 });
 

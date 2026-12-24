@@ -7,7 +7,7 @@ import { abrGeocode, abrReverse } from "./abr.js";
 import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
 import { resolveGoogleMapsUrl } from "./gmaps-url.js";
-import { GRID_LINK_HTML } from "./grid-link.js";
+import { LINK_PAGE_HTML } from "./link-page.js";
 import {
   fetchTownTile,
   TOWN_TILE_MIN_Z,
@@ -46,12 +46,13 @@ export default {
         return mapcodeGridResponse(request.method === "HEAD");
       }
 
-      // Top page: grid link generator (elements in, /mapcode-grid URL out).
+      // Top page: link generator (elements in; route display, destination
+      // Google Maps and Street View links out, grid link auxiliary).
       if (
         (url.pathname === "/" || url.pathname === "/link") &&
         (request.method === "GET" || request.method === "HEAD")
       ) {
-        return gridLinkResponse(request.method === "HEAD");
+        return linkPageResponse(request.method === "HEAD");
       }
 
       // Point resolution for the link generator: place name / address,
@@ -214,8 +215,8 @@ function mapcodeGridResponse(headOnly = false) {
   });
 }
 
-function gridLinkResponse(headOnly = false) {
-  return new Response(headOnly ? null : GRID_LINK_HTML, {
+function linkPageResponse(headOnly = false) {
+  return new Response(headOnly ? null : LINK_PAGE_HTML, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
