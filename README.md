@@ -7,6 +7,8 @@ Cloudflare Worker for browser and GPT Action use.
 - `GET /mapcode-grid`: mapcode / Plus Code grid viewer; the copy bar also copies a Google Maps directions URL and a short `/route` URL for the shown point. The readout also shows the nearest 住居表示住所 基礎番号 point (GSI experimental_jhj vector tiles, within 100m of the clicked point), and the 住居表示住所 toggle draws those points at z17+ (`?jusho=1` presets it on). The page source of truth is `~/workspace/your_files/mapcode-grid/mapcode-grid.html`; after editing it, run `npm run build:grid` to regenerate `src/mapcode-grid.js`. The embedded municipality-code table is regenerated with `scripts/gen-muni-table.py`.
 - `POST /api/movilink`: accepts structured JSON and returns `{ "url": "...", "links": { ... } }`. `url` is the short `/route` form above. `links` holds a direct deep link per app (`movilink`, `googleMaps`, `appleMaps`, `yahooCarnavi`, `carnavitime`); an app that cannot represent the route (Yahoo!カーナビ: max 3 vias, カーナビタイム: max 8 vias) is `null` instead of a truncated route.
 
+- `GET /api/abr-geocode?address=...` and `GET /api/abr-reverse?lat=...&lon=...`: validated proxy to the ABR (アドレス・ベース・レジストリ) geocoder on VM102 (`abr.usuiensan.dev/geocode`・`/reverse`, overridable with the `ABR_BASE_URL` Worker variable); returns its GeoJSON FeatureCollection, or a JSON 400/502. The grid page search tries ABR first (machiaza-or-better matches only) and falls back to GSI then Nominatim.
+
 The GPT Action schema is in [`openapi.yaml`](./openapi.yaml).
 
 Example:

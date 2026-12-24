@@ -3,15 +3,26 @@ import { OpenLocationCode } from "open-location-code";
 import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode.js";
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 import { fetchLeftApproachVias } from "./left-approach.js";
+import { abrGeocode, abrReverse } from "./abr.js";
 import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
+import {
+  fetchTownTile,
+  TOWN_TILE_MIN_Z,
+  TOWN_TILE_MAX_Z,
+} from "./town-tile.js";
+import {
+  fetchParkingTile,
+  PARKING_TILE_MIN_Z,
+  PARKING_TILE_MAX_Z,
+} from "./parking-tile.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
 const PUBLIC_URL = "https://go.usuiensan.dev/route";
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
 
     try {
@@ -43,6 +54,16 @@ export default {
           { "Cache-Control": "public, max-age=86400" });
       }
 
+      // ABR geocoder (VM102, via abr.usuiensan.dev tunnel): validated
+      // proxy only, see src/abr.js. Errors are JSON 400/502 there.
+      if (url.pathname === "/api/abr-geocode" && request.method === "GET") {
+        return abrGeocode(url.searchParams, env);
+      }
+
+      if (url.pathname === "/api/abr-reverse" && request.method === "GET") {
+        return abrReverse(url.searchParams, env);
+      }
+
       if (url.pathname === "/api/jusho" && request.method === "GET") {
         const lat = Number(url.searchParams.get("lat"));
         const lon = Number(url.searchParams.get("lon"));
@@ -66,6 +87,68 @@ export default {
           return jsonResponse({ error: "valid lat and lon are required" }, 400);
         }
         return jsonResponse(await lookupChiban(lat, lon));
+      }
+
+      // 丁目境界タイル（国勢調査町丁・字等境界2020の中継・変換）。
+      // 境界はほぼ不変なので長期キャッシュさせる。
+      const townTileMatch = url.pathname.match(
+        /^\/api\/town-tile\/(\d+)\/(\d+)\/(\d+)\.pbf$/
+      );
+      if (townTileMatch && request.method === "GET") {
+        const z = Number(townTileMatch[1]);
+        const x = Number(townTileMatch[2]);
+        const y = Number(townTileMatch[3]);
+        if (
+          z < TOWN_TILE_MIN_Z || z > TOWN_TILE_MAX_Z ||
+          x >= 2 ** z || y >= 2 ** z
+        ) {
+          return new Response("Not Found", { status: 404 });
+        }
+        const tile = await fetchTownTile(z, x, y);
+        if (tile === null) {
+          return new Response("Not Found", {
+            status: 404,
+            headers: { "Cache-Control": "public, max-age=3600" },
+          });
+        }
+        return new Response(tile, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.mapbox-vector-tile",
+            "Cache-Control": "public, max-age=604800",
+          },
+        });
+      }
+
+      // 駐車規制タイル（JARTIC交通規制情報、VM102で生成・配信）。
+      // 月次更新なのでキャッシュは1週間まで。
+      const parkingTileMatch = url.pathname.match(
+        /^\/api\/parking-tile\/(\d+)\/(\d+)\/(\d+)\.pbf$/
+      );
+      if (parkingTileMatch && request.method === "GET") {
+        const z = Number(parkingTileMatch[1]);
+        const x = Number(parkingTileMatch[2]);
+        const y = Number(parkingTileMatch[3]);
+        if (
+          z < PARKING_TILE_MIN_Z || z > PARKING_TILE_MAX_Z ||
+          x >= 2 ** z || y >= 2 ** z
+        ) {
+          return new Response("Not Found", { status: 404 });
+        }
+        const tile = await fetchParkingTile(z, x, y, env);
+        if (tile === null) {
+          return new Response("Not Found", {
+            status: 404,
+            headers: { "Cache-Control": "public, max-age=3600" },
+          });
+        }
+        return new Response(tile, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.mapbox-vector-tile",
+            "Cache-Control": "public, max-age=604800",
+          },
+        });
       }
 
       if (

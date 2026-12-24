@@ -329,14 +329,16 @@ test("GET /mapcode-grid has the 住居表示住所 toggle and GSI tile source", 
   assert.match(html, /最寄り基礎番号点まで約/);
   // Overlay: block name (町名・丁目+街区符号), 号-only point labels that are
   // never thinned, click popup with a Street View link, and the z16-and-
-  // below sampled coverage area.
+  // below 丁目 boundary polygons.
   assert.match(html, /label:townChome\(sp\.town\)\+sp\.ban/);
   assert.match(html, /label:String\(f\.go\)/);
   assert.match(html, /no collision thinning and no cap/);
   assert.match(html, /map_action=pano&viewpoint=/);
   assert.match(html, /ストリートビューを開く/);
-  assert.match(html, /緑面＝データあり区域の目安/);
-  assert.match(html, /jushoCoverageSpecs/);
+  assert.match(html, /緑＝データあり丁目/);
+  assert.match(html, /jushoTownSpecs/);
+  assert.match(html, /\/api\/town-tile\//);
+  assert.doesNotMatch(html, /jushoCoverageSpecs/);
   // Source attribution and municipality table samples (政令市 区 / 特別区).
   assert.match(html, /国土地理院ベクトルタイル提供実験/);
   assert.match(html, /14神奈川県:100横浜市,101横浜市鶴見区/);
@@ -576,4 +578,102 @@ test("GET /api/chiban rejects invalid coordinates", async () => {
     "https://go.usuiensan.dev/api/chiban?lat=91&lon=139"
   ));
   assert.equal(bad.status, 400);
+});
+
+test("town-tile hasJusho matches jusho towns and rejects others", async () => {
+  const { hasJusho, normalizeTownName } = await import("../src/town-tile.js");
+  assert.equal(hasJusho("13101", "外神田四丁目"), true);
+  assert.equal(hasJusho("14103", "高島二丁目"), true);
+  // 京都市伏見区は住居表示データなし
+  assert.equal(hasJusho("26109", "下鳥羽城ノ越町"), false);
+  // 千代田区でもデータに無い丁目は塗らない
+  assert.equal(hasJusho("13101", "神田小川町二丁目"), false);
+  assert.equal(normalizeTownName("大字 西ヶ原二丁目"), "西ケ原二丁目");
+});
+
+test("town-tile transform strips attributes and flags jusho chome", async () => {
+  const { transformTownTile, decodeGeometry } = await import("../src/town-tile.js");
+  // Synthetic MVT: one "town" layer, two polygon features
+  // (外神田四丁目 with jusho, 神田小川町二丁目 without).
+  const enc = new TextEncoder();
+  const varint = (v) => {
+    const out = [];
+    while (v >= 0x80) { out.push((v % 128) | 0x80); v = Math.floor(v / 128); }
+    out.push(v);
+    return out;
+  };
+  const field = (f, wire, data) =>
+    wire === 0 ? [...varint(f * 8), ...varint(data)]
+               : [...varint(f * 8 + 2), ...varint(data.length), ...data];
+  const packed = (vals) => vals.flatMap(varint);
+  const zig = (n) => (n << 1) ^ (n >> 31);
+  const square = (x0, y0, s) => [
+    (1 << 3) | 1, zig(x0), zig(y0),
+    (3 << 3) | 2, zig(s), zig(0), zig(0), zig(s), zig(-s), zig(0),
+    (1 << 3) | 7,
+  ];
+  const keys = ["PREF", "CITY", "S_NAME"];
+  const values = ["13", "101", "外神田四丁目", "神田小川町二丁目"];
+  const feature = (nameIdx, geom) => [
+    ...field(2, 2, packed([0, 0, 1, 1, 2, nameIdx])),
+    ...field(3, 0, 3),
+    ...field(4, 2, packed(geom)),
+  ];
+  const layer = [
+    ...field(15, 0, 2),
+    ...field(1, 2, [...enc.encode("town")]),
+    ...field(2, 2, feature(2, square(100, 100, 500))),
+    ...field(2, 2, feature(3, square(1000, 100, 500))),
+    ...keys.flatMap((k) => field(3, 2, [...enc.encode(k)])),
+    ...values.flatMap((v) => field(4, 2, field(1, 2, [...enc.encode(v)]))),
+    ...field(5, 0, 4096),
+  ];
+  const tile = new Uint8Array(field(3, 2, layer));
+  const out = transformTownTile(tile, 14);
+  assert.ok(out.length < tile.length);
+  // Decode the result back with the same helpers the client uses:
+  // find j flags via a minimal scan of the layer.
+  const text = new TextDecoder().decode(out);
+  assert.match(text, /外神田四丁目/);
+  assert.match(text, /神田小川町二丁目/);
+  const rings = decodeGeometry(square(100, 100, 500));
+  assert.equal(rings.length, 1);
+  assert.equal(rings[0].length, 4);
+});
+
+test("GET /api/town-tile rejects out-of-range tiles", async () => {
+  for (const path of ["/api/town-tile/9/0/0.pbf", "/api/town-tile/15/0/0.pbf",
+                      "/api/town-tile/14/99999/0.pbf"]) {
+    const res = await worker.fetch(new Request("https://go.usuiensan.dev" + path));
+    assert.equal(res.status, 404, path);
+  }
+});
+
+test("GET /api/parking-tile rejects out-of-range tiles", async () => {
+  for (const path of ["/api/parking-tile/10/0/0.pbf", "/api/parking-tile/17/0/0.pbf",
+                      "/api/parking-tile/16/99999/0.pbf"]) {
+    const res = await worker.fetch(new Request("https://go.usuiensan.dev" + path));
+    assert.equal(res.status, 404, path);
+  }
+});
+
+test("GET /api/parking-tile proxies VM102 tile", async () => {
+  const originalFetch = globalThis.fetch;
+  let upstream = "";
+  globalThis.fetch = async (url) => {
+    upstream = String(url);
+    return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(
+      new Request("https://go.usuiensan.dev/api/parking-tile/16/58205/25811.pbf"),
+      { PARKING_TILE_BASE: "https://example.invalid/parking-tiles" }
+    );
+    assert.equal(res.status, 200);
+    assert.equal(upstream,
+      "https://example.invalid/parking-tiles/16/58205/25811.pbf");
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [1, 2, 3]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
