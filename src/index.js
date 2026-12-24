@@ -226,7 +226,7 @@ export default {
       // 背景地図タイル（OSM系）のキャッシュプロキシ。openstreetmap.deは
       // 1枚約1.2秒かかるためエッジ＋ブラウザキャッシュを効かせる。
       const baseTileMatch = url.pathname.match(
-        /^\/api\/base-tile\/(osm|osmja)\/(\d+)\/(\d+)\/(\d+)\.png$/
+        /^\/api\/base-tile\/(osm|osmja)\/(\d+)\/(\d+)\/(\d+)\.(?:png|jpg)$/
       );
       if (baseTileMatch && request.method === "GET") {
         const tile = await fetchBaseTile(
@@ -238,16 +238,15 @@ export default {
         if (tile === null) {
           return new Response("Not Found", {
             status: 404,
-            headers: { "Cache-Control": "public, max-age=3600" },
+            headers: { "Cache-Control": "no-store" },
           });
         }
-        return new Response(tile, {
-          status: 200,
-          headers: {
-            "Content-Type": "image/png",
-            "Cache-Control": BASE_TILE_CACHE_CONTROL,
-          },
-        });
+        const headers = {
+          "Content-Type": tile.contentType,
+          "Cache-Control": BASE_TILE_CACHE_CONTROL,
+        };
+        if (tile.contentLength) headers["Content-Length"] = tile.contentLength;
+        return new Response(tile.body, { status: 200, headers });
       }
 
       // mapcode.usuiensan.dev/<マップコード> (e.g. /790875*55): choice

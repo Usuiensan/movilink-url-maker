@@ -690,11 +690,12 @@ test("GET /api/base-tile rejects out-of-range tiles and proxies OSM", async () =
   };
   try {
     const res = await worker.fetch(new Request(
-      "https://go.usuiensan.dev/api/base-tile/osmja/16/58201/25795.png"));
+      "https://go.usuiensan.dev/api/base-tile/osmja/16/58201/25795.jpg"));
     assert.equal(res.status, 200);
     assert.match(res.headers.get("Cache-Control"), /max-age=604800/);
+    assert.equal(res.headers.get("Content-Type"), "image/jpeg");
     assert.equal(upstream,
-      "https://tile.openstreetmap.jp/styles/osm-bright-ja/16/58201/25795.png");
+      "https://tile.openstreetmap.jp/styles/osm-bright-ja/16/58201/25795.jpg");
   } finally {
     globalThis.fetch = originalFetch;
   }
