@@ -3,6 +3,7 @@ import { OpenLocationCode } from "open-location-code";
 import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode.js";
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 import { fetchLeftApproachVias } from "./left-approach.js";
+import { lookupJusho } from "./jusho.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -38,6 +39,18 @@ export default {
           return jsonResponse({ error: "lat and lon are required" }, 400);
         }
         return jsonResponse({ name: await reverseName(lat, lon) });
+      }
+
+      if (url.pathname === "/api/jusho" && request.method === "GET") {
+        const lat = Number(url.searchParams.get("lat"));
+        const lon = Number(url.searchParams.get("lon"));
+        if (
+          !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+          !Number.isFinite(lon) || lon < -180 || lon > 180
+        ) {
+          return jsonResponse({ error: "valid lat and lon are required" }, 400);
+        }
+        return jsonResponse(await lookupJusho(lat, lon));
       }
 
       if (

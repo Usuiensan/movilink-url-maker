@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test",
+    "build:grid": "node scripts/build-mapcode-grid.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },

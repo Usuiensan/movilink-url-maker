@@ -313,6 +313,29 @@ test("GET /mapcode-grid has Google Maps and moviLink URL copy buttons", async ()
   assert.match(html, /https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
 });
 
+test("GET /mapcode-grid has the 住居表示住所 toggle and GSI tile source", async () => {
+  const response = await worker.fetch(
+    new Request("https://go.usuiensan.dev/mapcode-grid")
+  );
+  const html = await response.text();
+  assert.match(html, /id="showJusho"/);
+  assert.match(html, /住居表示住所/);
+  assert.match(
+    html,
+    /https:\/\/cyberjapandata\.gsi\.go\.jp\/xyz\/experimental_jhj\/18\//
+  );
+  // Readout line states, including the explicit no-data case.
+  assert.match(html, /住居表示: （データなし）/);
+  assert.match(html, /最寄り基礎番号点まで約/);
+  assert.match(html, /住居表示住所（z17以上で表示）/);
+  // Source attribution and municipality table samples (政令市 区 / 特別区).
+  assert.match(html, /国土地理院ベクトルタイル提供実験/);
+  assert.match(html, /14神奈川県:100横浜市,101横浜市鶴見区/);
+  assert.match(html, /103横浜市西区/);
+  assert.match(html, /13東京都:101千代田区/);
+  assert.match(html, /109京都市伏見区/);
+});
+
 test("GET /route replaces 目的地 with the nearest address and keeps MAPCODE on one line", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({
@@ -464,4 +487,63 @@ test("left approach exit point clears the intersection on short segments", () =>
   const distFromSignal = Math.hypot((last.lat - 35.005) * 111000,
     (last.lon - 139.000) * 91000);
   assert.ok(distFromSignal >= 40, `exit via ${distFromSignal}m from signal`);
+});
+
+test("GET /api/jusho returns nearest and second 基礎番号 points", async () => {
+  const originalFetch = globalThis.fetch;
+  const feature = (lon, ban, go) => ({
+    geometry: { coordinates: [lon, 35.464849] },
+    properties: {
+      "市区町村コード": "14103",
+      "町又は字の名称": "高島-2",
+      "街区符号": ban,
+      "基礎番号": go,
+    },
+  });
+  globalThis.fetch = async (url) => {
+    // Only the center tile has data; neighbours 404 like 未実施地区.
+    const body = String(url).includes("/232742/103420")
+      ? { features: [feature(139.623076, "14", "2"), feature(139.6232, "14", "3")] }
+      : null;
+    return body
+      ? new Response(JSON.stringify(body), { status: 200 })
+      : new Response("not found", { status: 404 });
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/jusho?lat=35.464849&lon=139.623076"
+    ));
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.found, true);
+    assert.equal(result.nearest.address, "神奈川県横浜市西区高島二丁目14番2号");
+    assert.equal(result.nearest.ban, "14");
+    assert.equal(result.nearest.go, "2");
+    assert.ok(result.nearest.distanceMeters < 1);
+    assert.equal(result.second.go, "3");
+    assert.ok(result.second.distanceMeters > result.nearest.distanceMeters);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GET /api/jusho rejects invalid coordinates and reports no data", async () => {
+  const bad = await worker.fetch(new Request(
+    "https://go.usuiensan.dev/api/jusho?lat=91&lon=139"
+  ));
+  assert.equal(bad.status, 400);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("not found", { status: 404 });
+  try {
+    const response = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/jusho?lat=34.941121&lon=135.74528"
+    ));
+    const result = await response.json();
+    assert.equal(result.found, false);
+    assert.equal(result.available, true);
+    assert.equal(result.nearest, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
