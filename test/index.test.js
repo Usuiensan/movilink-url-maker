@@ -657,6 +657,31 @@ test("GET /api/parking-tile rejects out-of-range tiles", async () => {
   }
 });
 
+test("GET /api/base-tile rejects out-of-range tiles and proxies OSM", async () => {
+  for (const path of ["/api/base-tile/osm/20/0/0.png",
+                      "/api/base-tile/osmja/16/99999/0.png",
+                      "/api/base-tile/unknown/16/0/0.png"]) {
+    const res = await worker.fetch(new Request("https://go.usuiensan.dev" + path));
+    assert.equal(res.status, 404, path);
+  }
+  const originalFetch = globalThis.fetch;
+  let upstream = "";
+  globalThis.fetch = async (url) => {
+    upstream = String(url);
+    return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200 });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/base-tile/osmja/16/58201/25795.png"));
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("Cache-Control"), /max-age=604800/);
+    assert.equal(upstream,
+      "https://tile.openstreetmap.jp/styles/osm-bright-ja/16/58201/25795.png");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("GET /api/parking-tile proxies VM102 tile", async () => {
   const originalFetch = globalThis.fetch;
   let upstream = "";

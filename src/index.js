@@ -18,6 +18,10 @@ import {
   PARKING_TILE_MIN_Z,
   PARKING_TILE_MAX_Z,
 } from "./parking-tile.js";
+import {
+  fetchBaseTile,
+  BASE_TILE_CACHE_CONTROL,
+} from "./base-tile.js";
 
 const MOVILINK_BASE =
   "https://d1vi1on7fqof1y.cloudfront.net/?";
@@ -171,6 +175,33 @@ export default {
           headers: {
             "Content-Type": "application/vnd.mapbox-vector-tile",
             "Cache-Control": "public, max-age=604800",
+          },
+        });
+      }
+
+      // 背景地図タイル（OSM系）のキャッシュプロキシ。openstreetmap.deは
+      // 1枚約1.2秒かかるためエッジ＋ブラウザキャッシュを効かせる。
+      const baseTileMatch = url.pathname.match(
+        /^\/api\/base-tile\/(osm|osmja)\/(\d+)\/(\d+)\/(\d+)\.png$/
+      );
+      if (baseTileMatch && request.method === "GET") {
+        const tile = await fetchBaseTile(
+          baseTileMatch[1],
+          Number(baseTileMatch[2]),
+          Number(baseTileMatch[3]),
+          Number(baseTileMatch[4])
+        );
+        if (tile === null) {
+          return new Response("Not Found", {
+            status: 404,
+            headers: { "Cache-Control": "public, max-age=3600" },
+          });
+        }
+        return new Response(tile, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": BASE_TILE_CACHE_CONTROL,
           },
         });
       }
