@@ -7,6 +7,7 @@ import { abrGeocode, abrReverse } from "./abr.js";
 import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
 import { resolveGoogleMapsUrl } from "./gmaps-url.js";
+import { GRID_LINK_HTML } from "./grid-link.js";
 import {
   fetchTownTile,
   TOWN_TILE_MIN_Z,
@@ -43,6 +44,20 @@ export default {
         (request.method === "GET" || request.method === "HEAD")
       ) {
         return mapcodeGridResponse(request.method === "HEAD");
+      }
+
+      // Top page: grid link generator (elements in, /mapcode-grid URL out).
+      if (
+        (url.pathname === "/" || url.pathname === "/link") &&
+        (request.method === "GET" || request.method === "HEAD")
+      ) {
+        return gridLinkResponse(request.method === "HEAD");
+      }
+
+      // Point resolution for the link generator: place name / address,
+      // coordinates, mapcode, Plus Code or a Google Maps URL -> lat/lon.
+      if (url.pathname === "/api/point" && request.method === "GET") {
+        return resolvePointInput(url.searchParams.get("q"), env);
       }
 
       if (url.pathname === "/api/reverse" && request.method === "GET") {
@@ -199,6 +214,154 @@ function mapcodeGridResponse(headOnly = false) {
   });
 }
 
+function gridLinkResponse(headOnly = false) {
+  return new Response(headOnly ? null : GRID_LINK_HTML, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "Content-Security-Policy":
+        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+// Resolve a free-form point input to {lat, lon, name, source}.
+// Order: Google Maps URL, coordinates, Plus Code, mapcode, then
+// address (ABR, machiaza-or-better only, same rule as the grid search)
+// and finally Nominatim for facility names. Anything unresolved is an
+// explicit error - never a guessed point.
+async function resolvePointInput(raw, env) {
+  const q = String(raw ?? "").trim();
+  if (!q || q.length > 500) {
+    return jsonResponse({ error: "地点を入力してください" }, 400);
+  }
+
+  if (/^https?:\/\//i.test(q)) {
+    const res = await resolveGoogleMapsUrl(new URLSearchParams({ url: q }));
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && Number.isFinite(data.lat) && Number.isFinite(data.lon)) {
+      return jsonResponse({
+        lat: data.lat, lon: data.lon,
+        name: data.name || null, source: "google-maps-url",
+      });
+    }
+    return jsonResponse(
+      { error: (data && data.error) || "GoogleマップURLを解読できませんでした" },
+      res.status === 400 ? 400 : 502
+    );
+  }
+
+  const coord = q.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (coord) {
+    const lat = Number(coord[1]), lon = Number(coord[2]);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return jsonResponse({ lat, lon, name: null, source: "coordinates" });
+    }
+    return jsonResponse({ error: "座標の範囲が不正です" }, 400);
+  }
+
+  const olc = new OpenLocationCode();
+  const plusToken = q.split(/\s+/)[0];
+  if (plusToken.includes("+") && olc.isValid(plusToken)) {
+    if (olc.isFull(plusToken)) {
+      const area = olc.decode(plusToken);
+      return jsonResponse({
+        lat: round6(area.latitudeCenter), lon: round6(area.longitudeCenter),
+        name: null, source: "plus-code",
+      });
+    }
+    // Short Plus Code: recover against the locality text after it
+    // (e.g. "PPJ4+MRX 豊島区、東京都"), geocoded via ABR/Nominatim.
+    const locality = q.slice(plusToken.length).trim();
+    const ref = locality ? await geocodeText(locality, env) : null;
+    if (ref) {
+      const area = olc.decode(olc.recoverNearest(plusToken, ref.lat, ref.lon));
+      return jsonResponse({
+        lat: round6(area.latitudeCenter), lon: round6(area.longitudeCenter),
+        name: locality, source: "plus-code-short",
+      });
+    }
+    return jsonResponse(
+      { error: "短縮Plus Codeは後ろに市区町村名が必要です（例: PPJ4+MRX 豊島区）" },
+      400
+    );
+  }
+
+  const mapcode = decodeDensoMapcode(q);
+  if (mapcode) {
+    return jsonResponse({
+      lat: round6(mapcode.lat), lon: round6(mapcode.lon),
+      name: mapcode.code, source: "mapcode",
+    });
+  }
+
+  const found = await geocodeText(q, env);
+  if (found) return jsonResponse(found);
+  return jsonResponse({ error: `地点を解決できませんでした: ${q}` }, 404);
+}
+
+function round6(value) {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+const ABR_LEVEL_RANK = {
+  unknown: 0, pref: 1, prefecture: 1, city: 2, oaza: 3, oaza_cho: 3,
+  machiaza: 4, machiaza_detail: 4, blk: 5, block: 5, rsdtdsp_blk: 5,
+  rsdt: 6, residential: 6, rsdtdsp_rsdt: 6, prc: 7, parcel: 7,
+};
+
+async function geocodeText(q, env) {
+  try {
+    const res = await abrGeocode(new URLSearchParams({ address: q }), env);
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const features = data?.type === "FeatureCollection" && Array.isArray(data.features)
+        ? data.features
+        : data?.type === "Feature" ? [data] : [];
+      for (const f of features) {
+        const p = f?.properties || {};
+        const rank = ABR_LEVEL_RANK[String(p.match_level).toLowerCase()] ?? -1;
+        if (rank < ABR_LEVEL_RANK.machiaza) continue;
+        const c = f.geometry?.coordinates;
+        if (!Array.isArray(c)) continue;
+        const lon = Number(c[0]), lat = Number(c[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const sa = p.structured_address || {};
+        const name = (typeof p.matched_address === "string" && p.matched_address.trim()) ||
+          [sa.pref, sa.city, sa.oaza_cho, sa.chome].filter(Boolean).join("") || q;
+        return { lat: round6(lat), lon: round6(lon), name, source: "abr" };
+      }
+    }
+  } catch { /* fall through to Nominatim */ }
+
+  try {
+    const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1" +
+      `&accept-language=ja&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "go.usuiensan.dev link generator (personal)" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const hit = Array.isArray(data) ? data[0] : null;
+      if (hit) {
+        const lat = Number(hit.lat), lon = Number(hit.lon);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          return {
+            lat: round6(lat), lon: round6(lon),
+            name: typeof hit.display_name === "string" ? hit.display_name : q,
+            source: "nominatim",
+          };
+        }
+      }
+    }
+  } catch { /* unresolved */ }
+  return null;
+}
+
 function parseQueryRoute(searchParams) {
   const fromRaw = searchParams.get("from");
   const viaRaw = searchParams.getAll("via");
@@ -320,12 +483,28 @@ function makeMovilinkUrl({ name, from, points }) {
 // truncated route.
 function makeAppLinks(route) {
   return {
+    grid: makeGridCheckUrl(route.points[route.points.length - 1]),
     movilink: makeMovilinkUrl(route),
     googleMaps: makeGoogleMapsUrl(route),
     appleMaps: makeAppleMapsUrl(route),
     yahooCarnavi: makeYahooCarnaviUrl(route),
     carnavitime: makeCarnavitimeUrl(route),
   };
+}
+
+// Destination check mode: open the point itself on the grid map
+// (住居表示 + 時間制限駐車区間 on) instead of a navigation app, so the
+// exact spot can be inspected before setting off.
+function makeGridCheckUrl(point) {
+  const params = new URLSearchParams({
+    lat: point.lat,
+    lon: point.lon,
+    z: "17",
+    mode: "none",
+    jusho: "1",
+    parking: "72",
+  });
+  return `https://go.usuiensan.dev/mapcode-grid?${params.toString()}`;
 }
 
 function splitRoute({ from, points }) {
@@ -465,7 +644,7 @@ function launchPageResponse(route, headOnly = false) {
     .map((point, index) => {
       const label = index === route.points.length - 1 ? "目的地" : `経由地 ${index + 1}`;
       const codes = getLocationCodes(point);
-      return `<li><span>${label}</span><strong>${escapeHtml(point.name)}</strong><small>Plus Code: ${escapeHtml(codes.plusCode)}<br>MAPCODE: ${escapeHtml(codes.mapcode)}</small></li>`;
+      return `<li><span>${label}</span><strong>${escapeHtml(point.name)}</strong><small>Plus Code: ${escapeHtml(codes.plusCode)}<br>MAPCODE: ${escapeHtml(codes.mapcode)}<br><a href="${escapeHtml(makeGridCheckUrl(point))}">グリッドマップで確認</a></small></li>`;
     })
     .join("");
 
@@ -500,6 +679,7 @@ function launchPageResponse(route, headOnly = false) {
       ${pointItems}
     </ul>
     ${route.leftApproach ? `<p class="note">目的地左寄せモード${route.leftApproachNote ? `（${escapeHtml(route.leftApproachNote)}）` : ""}</p><a class="open" href="?${escapeHtml(new URLSearchParams({ name: route.name, ...(route.from ? { from: pointParam(route.from) } : {}), to: pointParam(route.points[route.points.length - 1]) }).toString())}">左寄せモードを解除</a>` : `<button class="open" id="left-mode" type="button">目的地左寄せモードで開く</button><script>document.getElementById("left-mode").addEventListener("click",function(){var base=${JSON.stringify("?name=")};var go=function(from){location.href="?name="+encodeURIComponent(${JSON.stringify(route.name)})+"&to="+encodeURIComponent(${JSON.stringify(pointParam(route.points[route.points.length - 1]))})+"&left=1"+(from?"&from="+from:"")};var existing=${JSON.stringify(route.from ? pointParam(route.from) : null)};if(existing){go(encodeURIComponent(existing))}else if(navigator.geolocation){navigator.geolocation.getCurrentPosition(function(p){go(p.coords.latitude.toFixed(6)+","+p.coords.longitude.toFixed(6)+","+encodeURIComponent("現在地"))},function(){go(null)},{timeout:5000})}else{go(null)}});</script>`}
+    <a class="open" href="${escapeHtml(links.grid)}">目的地をグリッドマップで確認</a>
     ${appButtons}
     <img class="qr" src="${qrDataUri}" alt="moviLink URIのQRコード" width="240" height="240">
     <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>

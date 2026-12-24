@@ -677,3 +677,70 @@ test("GET /api/parking-tile proxies VM102 tile", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("GET / serves the grid link generator", async () => {
+  for (const path of ["/", "/link"]) {
+    const res = await worker.fetch(new Request("https://go.usuiensan.dev" + path));
+    assert.equal(res.status, 200, path);
+    const html = await res.text();
+    assert.match(html, /グリッドマップ リンク生成/);
+    assert.match(html, /id="result"/);
+    assert.match(html, /data-codes="72"/);
+    assert.match(html, /\/api\/point/);
+  }
+});
+
+test("GET /api/point resolves coordinates, mapcode and Plus Code", async () => {
+  const cases = [
+    ["35.464849,139.623076", 35.464849, 139.623076, "coordinates"],
+    ["8 765 334*37", 35.464854, 139.623064, "mapcode"],
+    ["8765334_37", 35.464854, 139.623064, "mapcode"],
+    ["8Q7XFJ7F+W6", 35.464813, 139.623063, "plus-code"],
+  ];
+  for (const [q, lat, lon, source] of cases) {
+    const res = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/point?q=" + encodeURIComponent(q)));
+    assert.equal(res.status, 200, q);
+    const data = await res.json();
+    assert.equal(data.lat, lat, q);
+    assert.equal(data.lon, lon, q);
+    assert.equal(data.source, source, q);
+  }
+});
+
+test("GET /api/point rejects empty and locality-less short Plus Code", async () => {
+  const empty = await worker.fetch(
+    new Request("https://go.usuiensan.dev/api/point"));
+  assert.equal(empty.status, 400);
+  const short = await worker.fetch(new Request(
+    "https://go.usuiensan.dev/api/point?q=" + encodeURIComponent("PPJ4+MRX")));
+  assert.equal(short.status, 400);
+  assert.match((await short.json()).error, /短縮Plus Code/);
+});
+
+test("GET /route offers destination check on the grid map", async () => {
+  const res = await worker.fetch(new Request(
+    "https://go.usuiensan.dev/route?name=横浜駅東口&to=8765334_37,横浜駅東口"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /目的地をグリッドマップで確認/);
+  assert.match(html, /mapcode-grid\?lat=35\.464854&amp;lon=139\.623064&amp;z=17&amp;mode=none&amp;jusho=1&amp;parking=72/);
+  // Existing app buttons stay.
+  assert.match(html, /moviLinkで開く/);
+  assert.match(html, /Googleマップで開く/);
+});
+
+test("POST /api/movilink links include the grid check URL", async () => {
+  const res = await worker.fetch(new Request("https://go.usuiensan.dev/api/movilink", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "横浜駅東口",
+      to: { lat: 35.464849, lon: 139.623076, name: "横浜駅東口" },
+    }),
+  }));
+  assert.equal(res.status, 200);
+  const result = await res.json();
+  assert.equal(result.links.grid,
+    "https://go.usuiensan.dev/mapcode-grid?lat=35.464849&lon=139.623076&z=17&mode=none&jusho=1&parking=72");
+});
