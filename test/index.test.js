@@ -779,6 +779,8 @@ test("GET /route offers destination check on the grid map", async () => {
   // Existing app buttons stay.
   assert.match(html, /moviLinkで開く/);
   assert.match(html, /Googleマップで開く/);
+  // App-only note for moviLink / Yahoo!カーナビ / カーナビタイム.
+  assert.match(html, /moviLink・Yahoo!カーナビ・カーナビタイムは、スマホにアプリが入っている場合のみ起動します/);
 });
 
 test("POST /api/movilink links include the grid check URL", async () => {
@@ -829,6 +831,8 @@ test("GET mapcode.usuiensan.dev/790875*55 shows opening choices", async () => {
   assert.match(html, /Appleマップで場所を見る/);
   assert.match(html, /Yahoo!カーナビで案内/);
   assert.match(html, /カーナビタイムで案内/);
+  // App-only note for moviLink / Yahoo!カーナビ / カーナビタイム.
+  assert.match(html, /moviLink・Yahoo!カーナビ・カーナビタイムは、スマホにアプリが入っている場合のみ起動します/);
 });
 
 test("mapcode path accepts spaced, zoned and slash forms", async () => {

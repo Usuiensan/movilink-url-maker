@@ -766,9 +766,10 @@ function launchPageResponse(route, headOnly = false) {
     </ul>
     ${route.leftApproach ? `<p class="note">目的地左寄せモード${route.leftApproachNote ? `（${escapeHtml(route.leftApproachNote)}）` : ""}</p><a class="open" href="?${escapeHtml(new URLSearchParams({ name: route.name, ...(route.from ? { from: pointParam(route.from) } : {}), to: pointParam(route.points[route.points.length - 1]) }).toString())}">左寄せモードを解除</a>` : `<button class="open" id="left-mode" type="button">目的地左寄せモードで開く</button><script>document.getElementById("left-mode").addEventListener("click",function(){var base=${JSON.stringify("?name=")};var go=function(from){location.href="?name="+encodeURIComponent(${JSON.stringify(route.name)})+"&to="+encodeURIComponent(${JSON.stringify(pointParam(route.points[route.points.length - 1]))})+"&left=1"+(from?"&from="+from:"")};var existing=${JSON.stringify(route.from ? pointParam(route.from) : null)};if(existing){go(encodeURIComponent(existing))}else if(navigator.geolocation){navigator.geolocation.getCurrentPosition(function(p){go(p.coords.latitude.toFixed(6)+","+p.coords.longitude.toFixed(6)+","+encodeURIComponent("現在地"))},function(){go(null)},{timeout:5000})}else{go(null)}});</script>`}
     <a class="open" href="${escapeHtml(links.grid)}">目的地をグリッドマップで確認</a>
+    <p class="note">moviLink・Yahoo!カーナビ・カーナビタイムは、スマホにアプリが入っている場合のみ起動します（入っていない端末やパソコンでは開けません）。</p>
     ${appButtons}
     <img class="qr" src="${qrDataUri}" alt="moviLink URIのQRコード" width="240" height="240">
-    <p class="note">QRコードを読み取ると、moviLinkのBase64 URIをそのまま開けます。各ボタンは対応アプリがインストールされた端末で利用してください。</p>
+    <p class="note">QRコードをスマホで読み取ると、moviLinkでこのルートを開けます（moviLinkアプリが入っている場合のみ起動します）。</p>
   </main>
 </body>
 </html>`;
@@ -877,17 +878,17 @@ function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
       ["Appleマップで場所を見る", appleMap,
         "iPhone・Macのマップでピンを表示します。"],
     ]],
-    ["ここへ行く", "現在地からこの場所までの経路案内・カーナビを開始します。", [
+    ["ここへ行く", "現在地からこの場所までの経路案内・カーナビを開始します。moviLink・Yahoo!カーナビ・カーナビタイムは、スマホにアプリが入っている場合のみ起動します（入っていない端末やパソコンでは開けません）。", [
       ["Googleマップで経路案内", links.googleMaps,
         "現在地からこの場所までの道順を表示します。"],
       ["moviLinkを目的地に設定", links.movilink,
-        "カーナビアプリ「moviLink」で、この場所を目的地にします。"],
+        "カーナビアプリ「moviLink」で、この場所を目的地にします。※スマホにアプリが入っている場合のみ起動します。"],
       ["Appleマップで経路案内", links.appleMaps,
         "現在地からこの場所までの道順を表示します。"],
       ["Yahoo!カーナビで案内", links.yahooCarnavi,
-        "カーナビアプリ「Yahoo!カーナビ」で案内を開始します。"],
+        "カーナビアプリ「Yahoo!カーナビ」で案内を開始します。※スマホにアプリが入っている場合のみ起動します。"],
       ["カーナビタイムで案内", links.carnavitime,
-        "カーナビアプリ「カーナビタイム」で案内を開始します。"],
+        "カーナビアプリ「カーナビタイム」で案内を開始します。※スマホにアプリが入っている場合のみ起動します。"],
     ]],
     ["詳しく確認・その他の開き方", "出発地の指定や、周辺情報の重ね表示など。", [
       ["ルート選択画面を開く", routePage,
@@ -931,7 +932,7 @@ function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
     </dl>
     ${groups}
     <img class="qr" src="${makeQrDataUri(links.movilink)}" alt="moviLinkでこの場所を目的地に開くQRコード" width="240" height="240">
-    <p class="note">QRコードをスマホで読み取ると、カーナビアプリ「moviLink」でこの場所を目的地に開けます。各ボタンは、対応するアプリが入った端末で使ってください。</p>
+    <p class="note">QRコードをスマホで読み取ると、カーナビアプリ「moviLink」でこの場所を目的地に開けます（moviLinkアプリが入っている場合のみ起動します）。</p>
   </main>
 </body>
 </html>`;
