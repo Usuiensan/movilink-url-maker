@@ -302,14 +302,15 @@ test("mapcode decode round-trips through the compact form", async () => {
   assert.equal(densoMapcodeCompact(40, -100), null);
 });
 
-test("GET /mapcode-grid has Google Maps and moviLink URL copy buttons", async () => {
+test("GET /mapcode-grid has Google Maps and mapcode URL copy buttons", async () => {
   const response = await worker.fetch(
     new Request("https://go.usuiensan.dev/mapcode-grid")
   );
   const html = await response.text();
   assert.match(html, /id="copyGoogle"/);
-  assert.match(html, /id="copyRoute"/);
-  assert.match(html, /https:\/\/go\.usuiensan\.dev\/route\?name=/);
+  assert.match(html, /id="copyRoute">マップコードURL/);
+  assert.match(html, /マップコードURLコピー/);
+  assert.match(html, /https:\/\/mapcode\.usuiensan\.dev\/"\+path\+"\?name=/);
   assert.match(html, /https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
 });
 
