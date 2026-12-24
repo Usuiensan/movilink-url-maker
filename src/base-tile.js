@@ -6,11 +6,20 @@
 // - tile.openstreetmap.jp Bright-JA（日本語のみ）は中央値約80msと速いが、
 //   Cache-Controlが無くブラウザキャッシュが効きにくい。未描画タイルは
 //   数秒かかることがある（仙台初回で最大13.8秒を実測）。
-// - Bright-JAのPNGは平均75〜88KB/枚と重い（地理院stdは35KB）。
-//   同じタイルを.jpgで取ると平均約15KB（約1/5）で、z18の日本語ラベルも
-//   読めることを目視確認済み（2026-12-24）。そのためosmjaはjpgで取る。
-//   初回のjpg変換で上流が約100ms余分にかかる場合があるが、上流nginxと
-//   Cloudflareエッジの両方にキャッシュされ、2回目以降は25枚0.24秒前後。
+// - Bright-JAのPNG（256px）は平均75〜88KB/枚と重い（地理院stdは35KB）。
+//   一度.jpg（平均約15KB）にしたが、画質低下に加え、高ズーム並列取得時に
+//   上流変換が "Renderer timeout"（503）となり、本番プロキシ経由で
+//   池袋z19の25枚中10枚が404になることを実測した（2026-12-24）。
+//   .webpも変換待ちで遅い（松山z19で中央値約1.2秒）。
+// - 代わりに@2x.png（512px）をtileSize:512 + zoomOffset:-1で使う。
+//   512pxタイル約6枚で256pxタイル25枚分を覆うため、画面あたり容量は
+//   PNG256と同程度（池袋z16相当で約1.3MB vs 約1.6MB）で、文字・線は
+//   PNG256より高精細。地図z20では@2x z19が実解像度相当になる。
+//   @2x.pngは高知・池袋の並列取得で全枚200、中央値約0.2〜0.4秒だった。
+// - 日英併記（.de）が体感で速いのは、直接取得では1枚約0.9〜1.2秒と
+//   遅い一方、タイルが小さく（z19中央値約5〜12KB）、事前描画済みで
+//   変換失敗・再試行が無く、プロキシ＋ブラウザキャッシュ後は
+//   池袋z19の25枚が約0.15秒で返るため。
 // 地理院タイル（標準/淡色/航空写真）はCloudFront配信で約70msと速いため
 // プロキシしない。
 //
@@ -21,11 +30,11 @@
 // 応答はarrayBufferで全量読まず、上流bodyをそのままストリーミング返却する。
 
 export const BASE_TILE_SOURCES = {
-  osm: { base: "https://tile.openstreetmap.de", ext: "png", type: "image/png" },
+  osm: { base: "https://tile.openstreetmap.de", suffix: ".png", type: "image/png" },
   osmja: {
     base: "https://tile.openstreetmap.jp/styles/osm-bright-ja",
-    ext: "jpg",
-    type: "image/jpeg",
+    suffix: "@2x.png",
+    type: "image/png",
   },
 };
 
@@ -54,7 +63,7 @@ export async function fetchBaseTile(source, z, x, y) {
       await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
     }
     try {
-      const response = await fetch(`${src.base}/${z}/${x}/${y}.${src.ext}`, {
+      const response = await fetch(`${src.base}/${z}/${x}/${y}${src.suffix}`, {
         headers: {
           "User-Agent": "go.usuiensan.dev mapcode-grid (base tile cache proxy)",
         },

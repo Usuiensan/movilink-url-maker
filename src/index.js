@@ -223,10 +223,63 @@ export default {
         });
       }
 
+      // 住居表示タイル（GSI experimental_jhj、z18のみ）。データなし区域は
+      // 上流が404を返す正常な欠落だが、ブラウザのコンソールに大量の
+      // 404エラーが出るため、空のFeatureCollection（200）に変換して返す。
+      const jushoTileMatch = url.pathname.match(
+        /^\/api\/jusho-tile\/18\/(\d+)\/(\d+)\.geojson$/
+      );
+      if (jushoTileMatch && request.method === "GET") {
+        const x = Number(jushoTileMatch[1]);
+        const y = Number(jushoTileMatch[2]);
+        if (x >= 2 ** 18 || y >= 2 ** 18) {
+          return new Response("Not Found", { status: 404 });
+        }
+        try {
+          const upstream = await fetch(
+            `https://cyberjapandata.gsi.go.jp/xyz/experimental_jhj/18/${x}/${y}.geojson`,
+            {
+              headers: {
+                "User-Agent": "go.usuiensan.dev mapcode-grid (jusho tile proxy)",
+              },
+              signal: AbortSignal.timeout(10000),
+              cf: { cacheTtl: 86400, cacheEverything: true },
+            }
+          );
+          if (upstream.status === 404) {
+            return new Response(
+              JSON.stringify({ type: "FeatureCollection", features: [] }),
+              {
+                status: 200,
+                headers: {
+                  "Content-Type": "application/geo+json",
+                  "Cache-Control":
+                    "public, max-age=86400, stale-while-revalidate=86400",
+                },
+              }
+            );
+          }
+          if (!upstream.ok || !upstream.body) throw new Error("upstream");
+          return new Response(upstream.body, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/geo+json",
+              "Cache-Control":
+                "public, max-age=86400, stale-while-revalidate=86400",
+            },
+          });
+        } catch {
+          return new Response("Bad Gateway", {
+            status: 502,
+            headers: { "Cache-Control": "no-store" },
+          });
+        }
+      }
+
       // 背景地図タイル（OSM系）のキャッシュプロキシ。openstreetmap.deは
       // 1枚約1.2秒かかるためエッジ＋ブラウザキャッシュを効かせる。
       const baseTileMatch = url.pathname.match(
-        /^\/api\/base-tile\/(osm|osmja)\/(\d+)\/(\d+)\/(\d+)\.(?:png|jpg)$/
+        /^\/api\/base-tile\/(osm|osmja)\/(\d+)\/(\d+)\/(\d+)(?:@2x)?\.(?:png|jpg)$/
       );
       if (baseTileMatch && request.method === "GET") {
         const tile = await fetchBaseTile(
@@ -288,7 +341,7 @@ function mapcodeGridResponse(headOnly = false) {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-cache",
     "Content-Security-Policy":
-      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; img-src https: data:; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Content-Type-Options": "nosniff",
   };
@@ -306,7 +359,7 @@ function linkPageResponse(headOnly = false) {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-cache",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'self'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; connect-src https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "X-Content-Type-Options": "nosniff",
     },
@@ -776,7 +829,7 @@ function launchPageResponse(route, headOnly = false) {
   const headers = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; connect-src https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   };
@@ -824,7 +877,7 @@ function mapcodePageHeaders() {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; connect-src https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   };

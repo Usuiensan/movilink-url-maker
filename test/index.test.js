@@ -322,7 +322,7 @@ test("GET /mapcode-grid has the 住居表示住所 toggle and GSI tile source", 
   assert.match(html, /住居表示住所/);
   assert.match(
     html,
-    /https:\/\/cyberjapandata\.gsi\.go\.jp\/xyz\/experimental_jhj\/18\//
+    /\/api\/jusho-tile\/18\//
   );
   // Readout line states, including the explicit no-data case.
   assert.match(html, /住居表示: （データなし）/);
@@ -690,15 +690,48 @@ test("GET /api/base-tile rejects out-of-range tiles and proxies OSM", async () =
   };
   try {
     const res = await worker.fetch(new Request(
-      "https://go.usuiensan.dev/api/base-tile/osmja/16/58201/25795.jpg"));
+      "https://go.usuiensan.dev/api/base-tile/osmja/15/29100/12897@2x.png"));
     assert.equal(res.status, 200);
     assert.match(res.headers.get("Cache-Control"), /max-age=604800/);
-    assert.equal(res.headers.get("Content-Type"), "image/jpeg");
+    assert.equal(res.headers.get("Content-Type"), "image/png");
     assert.equal(upstream,
-      "https://tile.openstreetmap.jp/styles/osm-bright-ja/16/58201/25795.jpg");
+      "https://tile.openstreetmap.jp/styles/osm-bright-ja/15/29100/12897@2x.png");
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("GET /api/jusho-tile turns upstream 404 into empty GeoJSON", async () => {
+  const originalFetch = globalThis.fetch;
+  let upstream = "";
+  globalThis.fetch = async (url) => {
+    upstream = String(url);
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const res = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/jusho-tile/18/232804/103182.geojson"));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(),
+      { type: "FeatureCollection", features: [] });
+    assert.equal(upstream,
+      "https://cyberjapandata.gsi.go.jp/xyz/experimental_jhj/18/232804/103182.geojson");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const bad = await worker.fetch(new Request(
+    "https://go.usuiensan.dev/api/jusho-tile/18/999999/0.geojson"));
+  assert.equal(bad.status, 404);
+});
+
+test("grid page allows Cloudflare Insights beacon in CSP", async () => {
+  const res = await worker.fetch(
+    new Request("https://go.usuiensan.dev/mapcode-grid"));
+  assert.match(res.headers.get("Content-Security-Policy"),
+    /static\.cloudflareinsights\.com/);
+  const html = await res.text();
+  assert.match(html, /tileSize:512,zoomOffset:-1/);
+  assert.match(html, /\/api\/jusho-tile\//);
 });
 
 test("GET /api/parking-tile proxies VM102 tile", async () => {
