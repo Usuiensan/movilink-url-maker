@@ -310,7 +310,8 @@ test("GET /mapcode-grid has Google Maps and mapcode URL copy buttons", async () 
   assert.match(html, /id="copyGoogle"/);
   assert.match(html, /id="copyRoute">マップコードURL/);
   assert.match(html, /マップコードURLコピー/);
-  assert.match(html, /https:\/\/mapcode\.usuiensan\.dev\/"\+path\+"\?name=/);
+  assert.match(html, /return "https:\/\/mapcode\.usuiensan\.dev\/"\+path;/);
+  assert.doesNotMatch(html, /mapcode\.usuiensan\.dev\/"\+path\+"\?name=/);
   assert.match(html, /https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
 });
 
