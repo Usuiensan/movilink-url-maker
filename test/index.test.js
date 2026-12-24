@@ -905,3 +905,30 @@ test("mapcode host root is an input page and invalid codes are rejected", async 
   const nf = await worker.fetch(new Request("https://go.usuiensan.dev/nope"));
   assert.equal(nf.status, 404);
 });
+
+test("link generator CSP allows same-origin API fetch and PWA assets exist", async () => {
+  const page = await worker.fetch(new Request("https://go.usuiensan.dev/"));
+  assert.equal(page.status, 200);
+  // Regression: connect-src without 'self' blocked /api/point in real
+  // browsers ("通信エラー" for short Plus Code input).
+  assert.match(page.headers.get("content-security-policy"), /connect-src 'self'/);
+  const html = await page.text();
+  assert.match(html, /rel="manifest"/);
+  assert.match(html, /serviceWorker.*register\("\/sw\.js"\)/);
+
+  for (const host of ["go.usuiensan.dev", "mapcode.usuiensan.dev"]) {
+    const manifest = await worker.fetch(new Request(`https://${host}/manifest.webmanifest`));
+    assert.equal(manifest.status, 200, host);
+    const data = await manifest.json();
+    assert.equal(data.display, "standalone");
+    assert.equal(data.start_url, "/");
+    assert.ok(data.icons.some((i) => i.sizes === "512x512"));
+    const sw = await worker.fetch(new Request(`https://${host}/sw.js`));
+    assert.equal(sw.status, 200, host);
+    assert.match(await sw.text(), /network|fetch\(event\.request\)/);
+    const icon = await worker.fetch(new Request(`https://${host}/icon-512.png`));
+    assert.equal(icon.status, 200, host);
+    assert.equal(icon.headers.get("content-type"), "image/png");
+    assert.ok((await icon.arrayBuffer()).byteLength > 1000);
+  }
+});

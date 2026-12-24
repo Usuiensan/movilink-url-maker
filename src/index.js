@@ -8,6 +8,7 @@ import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
 import { resolveGoogleMapsUrl } from "./gmaps-url.js";
 import { LINK_PAGE_HTML } from "./link-page.js";
+import { PWA_HEAD, pwaAssetResponse } from "./pwa.js";
 import {
   fetchTownTile,
   TOWN_TILE_MIN_Z,
@@ -37,6 +38,11 @@ export default {
     const url = new URL(request.url);
 
     try {
+      if (request.method === "GET" || request.method === "HEAD") {
+        const pwa = pwaAssetResponse(url, request.method === "HEAD");
+        if (pwa) return pwa;
+      }
+
       // mapcode.usuiensan.dev serves only the mapcode choice pages.
       if (
         url.hostname === "mapcode.usuiensan.dev" &&
@@ -341,7 +347,7 @@ function mapcodeGridResponse(headOnly = false) {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-cache",
     "Content-Security-Policy":
-      "default-src 'self'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; img-src https: data:; connect-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; img-src https: data:; connect-src https:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Content-Type-Options": "nosniff",
   };
@@ -359,7 +365,7 @@ function linkPageResponse(headOnly = false) {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-cache",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; connect-src https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'self'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'unsafe-inline'; connect-src 'self' https://cloudflareinsights.com; manifest-src 'self'; worker-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "X-Content-Type-Options": "nosniff",
     },
@@ -790,7 +796,7 @@ function launchPageResponse(route, headOnly = false) {
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">${PWA_HEAD}
   <meta name="robots" content="noindex,nofollow">
   <title>ルートを開く</title>
   <style>
@@ -829,7 +835,7 @@ function launchPageResponse(route, headOnly = false) {
   const headers = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; connect-src https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://cloudflareinsights.com; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   };
@@ -877,7 +883,7 @@ function mapcodePageHeaders() {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; connect-src https://cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://cloudflareinsights.com; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://static.cloudflareinsights.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   };
@@ -967,7 +973,7 @@ function mapcodeChoicePageResponse(route, decoded, headOnly = false) {
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">${PWA_HEAD}
   <meta name="robots" content="noindex,nofollow">
   <title>MAPCODE ${escapeHtml(decoded.code)} の場所を開く</title>
   <style>${MAPCODE_PAGE_STYLE}</style>
@@ -999,7 +1005,7 @@ function mapcodeInputPageResponse(headOnly = false) {
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">${PWA_HEAD}
   <meta name="robots" content="noindex,nofollow">
   <title>マップコードで開く</title>
   <style>${MAPCODE_PAGE_STYLE}</style>
@@ -1034,7 +1040,7 @@ function mapcodeInvalidPageResponse(raw, headOnly = false) {
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">${PWA_HEAD}
   <meta name="robots" content="noindex,nofollow">
   <title>マップコードが無効です</title>
   <style>${MAPCODE_PAGE_STYLE}</style>

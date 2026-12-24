@@ -17,11 +17,13 @@
 // left-approach option is appended as left=1; generation happens when
 // the route page is opened, same as existing shared links.
 
+import { PWA_HEAD } from "./pwa.js";
+
 export const LINK_PAGE_HTML = `<!doctype html>
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">${PWA_HEAD}
   <meta name="robots" content="noindex,nofollow">
   <title>ルート・目的地リンク生成</title>
   <style>
