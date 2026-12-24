@@ -327,7 +327,16 @@ test("GET /mapcode-grid has the 住居表示住所 toggle and GSI tile source", 
   // Readout line states, including the explicit no-data case.
   assert.match(html, /住居表示: （データなし）/);
   assert.match(html, /最寄り基礎番号点まで約/);
-  assert.match(html, /住居表示住所（z17以上で表示）/);
+  // Overlay: block name (町名・丁目+街区符号), 号-only point labels that are
+  // never thinned, click popup with a Street View link, and the z16-and-
+  // below sampled coverage area.
+  assert.match(html, /label:townChome\(sp\.town\)\+sp\.ban/);
+  assert.match(html, /label:String\(f\.go\)/);
+  assert.match(html, /no collision thinning and no cap/);
+  assert.match(html, /map_action=pano&viewpoint=/);
+  assert.match(html, /ストリートビューを開く/);
+  assert.match(html, /緑面＝データあり区域の目安/);
+  assert.match(html, /jushoCoverageSpecs/);
   // Source attribution and municipality table samples (政令市 区 / 特別区).
   assert.match(html, /国土地理院ベクトルタイル提供実験/);
   assert.match(html, /14神奈川県:100横浜市,101横浜市鶴見区/);
@@ -358,13 +367,17 @@ test("GET /route replaces 目的地 with the nearest address and keeps MAPCODE o
 test("GET /api/reverse returns the composed address name", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({
-    address: { neighbourhood: "丸の内一丁目", quarter: "丸の内", city: "千代田区", house_number: "1-1" },
+    address: { neighbourhood: "丸の内一丁目", quarter: "丸の内", city: "千代田区", house_number: "1-1", road: "永代通り" },
   }), { status: 200, headers: { "content-type": "application/json" } });
   try {
     const response = await worker.fetch(new Request(
       "https://go.usuiensan.dev/api/reverse?lat=35.6812&lon=139.7671"
     ));
-    assert.deepEqual(await response.json(), { name: "千代田区丸の内一丁目1-1" });
+    assert.deepEqual(await response.json(), {
+      name: "千代田区丸の内一丁目1-1",
+      address: "千代田区丸の内一丁目1-1",
+      road: "永代通り",
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }

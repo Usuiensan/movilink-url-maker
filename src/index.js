@@ -38,7 +38,7 @@ export default {
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
           return jsonResponse({ error: "lat and lon are required" }, 400);
         }
-        return jsonResponse({ name: await reverseName(lat, lon) });
+        return jsonResponse(await reverseInfo(lat, lon));
       }
 
       if (url.pathname === "/api/jusho" && request.method === "GET") {
@@ -534,9 +534,16 @@ async function resolvePlaceholderNames(route) {
 }
 
 async function reverseName(lat, lon) {
-  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  return (await reverseInfo(lat, lon)).name;
+}
+
+// {name, address, road}: name is the composed destination name, address is
+// municipality + town/chome (+ house number), road is the street name
+// (通り名) when OSM has one. The grid page shows address/road on hover.
+async function reverseInfo(lat, lon) {
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
   if (reverseNameCache.has(key)) return reverseNameCache.get(key);
-  let name = null;
+  let info = { name: null, address: null, road: null };
   try {
     const url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
       `&lat=${lat}&lon=${lon}&zoom=18&accept-language=ja`;
@@ -547,16 +554,16 @@ async function reverseName(lat, lon) {
     });
     if (response.ok) {
       const data = await response.json();
-      name = composeAddressName(data.address || {});
+      info = composeAddressInfo(data.address || {});
     }
   } catch {
-    name = null;
+    info = { name: null, address: null, road: null };
   }
-  if (name) reverseNameCache.set(key, name);
-  return name;
+  if (info.name) reverseNameCache.set(key, info);
+  return info;
 }
 
-function composeAddressName(address) {
+function composeAddressInfo(address) {
   const jp = (v) => (typeof v === "string" && /[\u3040-\u30ff\u3400-\u9fff]/.test(v) ? v.trim() : null);
   const city = jp(address.city) || jp(address.town) || jp(address.village) || jp(address.county);
   const ward = jp(address.suburb);
@@ -571,11 +578,14 @@ function composeAddressName(address) {
   if (city) parts.push(city);
   if (ward && ward !== city && !(city && city.includes(ward))) parts.push(ward);
   if (town && !parts.some((p) => p.includes(town))) parts.push(town);
-  let name = parts.join("");
-  if (name && house) name += house;
+  let addressText = parts.join("");
+  if (addressText && house && town && /丁目$/.test(town)) addressText += house;
+  let name = addressText;
   if (!name && roadName) name = roadName;
   else if (name && !town && roadName) name += roadName;
-  return name || null;
+  // 通り名 for display: any named Japanese road, not only 通り/街道 suffixes.
+  const roadText = roadName || (road && !/丁目$|;|階/.test(road) ? road : null);
+  return { name: name || null, address: addressText || null, road: roadText };
 }
 
 function cleanName(value) {
