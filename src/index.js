@@ -6,6 +6,7 @@ import { fetchLeftApproachVias } from "./left-approach.js";
 import { abrGeocode, abrReverse } from "./abr.js";
 import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
+import { resolveGoogleMapsUrl } from "./gmaps-url.js";
 import {
   fetchTownTile,
   TOWN_TILE_MIN_Z,
@@ -62,6 +63,13 @@ export default {
 
       if (url.pathname === "/api/abr-reverse" && request.method === "GET") {
         return abrReverse(url.searchParams, env);
+      }
+
+      // Google Maps share/short URL resolution for the grid search box:
+      // follows the redirect chain on Google hosts only and extracts
+      // the pin coordinates / facility name. See src/gmaps-url.js.
+      if (url.pathname === "/api/gmaps-url" && request.method === "GET") {
+        return resolveGoogleMapsUrl(url.searchParams);
       }
 
       if (url.pathname === "/api/jusho" && request.method === "GET") {
