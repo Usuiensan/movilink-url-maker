@@ -17,9 +17,71 @@ const DEFAULT_ABR_BASE = "https://abr.usuiensan.dev";
 const ABR_TIMEOUT_MS = 4000;
 export const ABR_ADDRESS_MAX_LENGTH = 100;
 
+// Normalize a pasted address before geocoding. ABR resolves the bare
+// address ("静岡県伊東市東松原町16-4") but not the same address with a
+// postal code in front ("〒414-0022 静岡県伊東市東松原町１６−４"
+// failed in production, 2026-12-29), and kanji-numeral banchi
+// ("十六番四号") only match at town level. So: NFKC (fullwidth digits
+// and hyphens), drop a leading/trailing postal code when an address
+// follows it, unify dash variants between digits, remove spaces
+// around Japanese text, and convert kanji numerals in a trailing
+// 番/号 (town names like 一番町 are untouched: they do not end in
+// 番号/番地). A lone postal code is kept as-is so Nominatim can
+// still resolve it.
+const KANJI_DIGITS = {
+  一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+};
+function kanjiNumber(text) {
+  let total = 0, current = 0;
+  for (const ch of text) {
+    if (ch in KANJI_DIGITS) current = KANJI_DIGITS[ch];
+    else if (ch === "十") { total += (current || 1) * 10; current = 0; }
+    else if (ch === "百") { total += (current || 1) * 100; current = 0; }
+    else return null;
+  }
+  return total + current;
+}
+const KANJI_NUM = "[一二三四五六七八九十百]+";
+export function normalizeAddressInput(raw) {
+  let q = String(raw ?? "").normalize("NFKC").trim();
+  // Dash variants (minus sign, en/em dash, choonpu, ...) between digits.
+  q = q.replace(/(\d)[‐‑‒–—―−ー](\d)/g, "$1-$2");
+  // Postal code prefix/suffix, only when an address remains. A bare
+  // code needs a separator so a trailing banchi like 町123-4567 is
+  // not mistaken for one; with 〒 the separator may be omitted.
+  const stripped = q
+    .replace(/^(?:〒|郵便番号)\s*\d{3}-?\d{4}[\s、,]*/, "")
+    .replace(/^\d{3}-\d{4}(?:[\s、,]+|(?=[぀-ヿ㐀-鿿]))/, "")
+    .replace(/^\d{7}(?:[\s、,]+|(?=[぀-ヿ㐀-鿿]))/, "")
+    .replace(/[\s、,]*(?:〒|郵便番号)\s*\d{3}-?\d{4}$/, "")
+    .replace(/[\s、,]+\d{3}-\d{4}$/, "")
+    .trim();
+  if (stripped && /[^\d\s-]/.test(stripped)) q = stripped;
+  // Spaces inside Japanese addresses ("静岡県 伊東市 東松原町 16-4").
+  q = q.replace(/(?<=[^\x00-\x7F])\s+|\s+(?=[^\x00-\x7F])/g, "");
+  // Kanji-numeral banchi at the end: 十六番四号 / 十六番地 / 十六の四 / 十六-四.
+  q = q.replace(
+    new RegExp(`(${KANJI_NUM})番(${KANJI_NUM})号$`),
+    (m, a, b) => `${kanjiNumber(a)}番${kanjiNumber(b)}号`
+  );
+  q = q.replace(
+    new RegExp(`(${KANJI_NUM})(番地|番|号)$`),
+    (m, a, unit) => `${kanjiNumber(a)}${unit}`
+  );
+  q = q.replace(
+    new RegExp(`(${KANJI_NUM})の(${KANJI_NUM})$`),
+    (m, a, b) => `${kanjiNumber(a)}-${kanjiNumber(b)}`
+  );
+  q = q.replace(
+    new RegExp(`(${KANJI_NUM})-(${KANJI_NUM})$`),
+    (m, a, b) => `${kanjiNumber(a)}-${kanjiNumber(b)}`
+  );
+  return q;
+}
+
 export async function abrGeocode(searchParams, env) {
   const raw = searchParams.get("address");
-  const address = raw === null ? "" : raw.trim();
+  const address = raw === null ? "" : normalizeAddressInput(raw);
   if (
     !address ||
     [...address].length > ABR_ADDRESS_MAX_LENGTH ||

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "../src/index.js";
+import { normalizeAddressInput } from "../src/abr.js";
 import { MAPCODE_GRID_HTML } from "../src/mapcode-grid.js";
 
 // Stub ABR responses only (code confirmation; no ABR data is fetched or
@@ -326,4 +327,73 @@ test("grid ABR candidate notes unmatched text and 未実施 flag", async () => {
   assert.equal(list[0].zoom, 15);
   assert.match(list[0].title, /住居表示未実施/);
   assert.match(list[0].title, /未一致: 14-2/);
+});
+
+test("normalizeAddressInput strips postal codes and unifies notation", () => {
+  const addr = "静岡県伊東市東松原町16-4";
+  for (const q of [
+    "〒414-0022 静岡県伊東市東松原町１６−４", // production failure 2026-12-29
+    "〒414-0022静岡県伊東市東松原町16-4",
+    "〒4140022 静岡県伊東市東松原町16-4",
+    "〒４１４−００２２ 静岡県伊東市東松原町１６−４",
+    "414-0022 静岡県伊東市東松原町16-4",
+    "4140022 静岡県伊東市東松原町16-4",
+    "静岡県 伊東市 東松原町 16-4",
+    "静岡県伊東市東松原町16ー4",
+    "静岡県伊東市東松原町16–4",
+  ]) {
+    assert.equal(normalizeAddressInput(q), addr, q);
+  }
+  assert.equal(
+    normalizeAddressInput("静岡県伊東市東松原町十六番四号"),
+    "静岡県伊東市東松原町16番4号"
+  );
+  assert.equal(
+    normalizeAddressInput("静岡県伊東市東松原町十六の四"),
+    "静岡県伊東市東松原町16-4"
+  );
+  // Lone postal code is kept (Nominatim resolves it); town names and
+  // trailing banchi that look like postal codes are untouched.
+  assert.equal(normalizeAddressInput("〒414-0022"), "〒414-0022");
+  assert.equal(normalizeAddressInput("東京都千代田区一番町"), "東京都千代田区一番町");
+  assert.equal(normalizeAddressInput("東京都千代田区丸の内1-1"), "東京都千代田区丸の内1-1");
+  assert.equal(normalizeAddressInput("羽田空港"), "羽田空港");
+});
+
+test("GET /api/point resolves a pasted postal-code address via ABR", async () => {
+  await withFetchStub(
+    () => jsonUpstream(stubCollection([{
+      ...stubFeature({ matched_address: "静岡県伊東市東松原町16-4" }),
+      geometry: { type: "Point", coordinates: [139.096939, 34.972019] },
+    }])),
+    async (calls) => {
+      const res = await worker.fetch(new Request(
+        "https://go.usuiensan.dev/api/point?q=" +
+          encodeURIComponent("〒414-0022 静岡県伊東市東松原町１６−４")
+      ));
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.equal(data.lat, 34.972019);
+      assert.equal(data.lon, 139.096939);
+      assert.equal(data.source, "abr");
+      const upstream = new URL(calls[0].url);
+      assert.equal(
+        upstream.searchParams.get("address"),
+        "静岡県伊東市東松原町16-4"
+      );
+    }
+  );
+});
+
+test("GET /api/point accepts fullwidth coordinates and mapcode", async () => {
+  for (const [q, source] of [
+    ["３５．４６４８４９，１３９．６２３０７６", "coordinates"],
+    ["８ ７６５ ３３４＊３７", "mapcode"],
+  ]) {
+    const res = await worker.fetch(new Request(
+      "https://go.usuiensan.dev/api/point?q=" + encodeURIComponent(q)
+    ));
+    assert.equal(res.status, 200, q);
+    assert.equal((await res.json()).source, source, q);
+  }
 });

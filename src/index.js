@@ -3,7 +3,7 @@ import { OpenLocationCode } from "open-location-code";
 import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode.js";
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 import { fetchLeftApproachVias } from "./left-approach.js";
-import { abrGeocode, abrReverse } from "./abr.js";
+import { abrGeocode, abrReverse, normalizeAddressInput } from "./abr.js";
 import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
 import { resolveGoogleMapsUrl } from "./gmaps-url.js";
@@ -378,7 +378,8 @@ function linkPageResponse(headOnly = false) {
 // and finally Nominatim for facility names. Anything unresolved is an
 // explicit error - never a guessed point.
 async function resolvePointInput(raw, env) {
-  const q = String(raw ?? "").trim();
+  // NFKC so fullwidth coordinates / Plus Code / mapcode also parse.
+  const q = String(raw ?? "").normalize("NFKC").trim();
   if (!q || q.length > 500) {
     return jsonResponse({ error: "地点を入力してください" }, 400);
   }
@@ -457,7 +458,11 @@ const ABR_LEVEL_RANK = {
   rsdt: 6, residential: 6, rsdtdsp_rsdt: 6, prc: 7, parcel: 7,
 };
 
-async function geocodeText(q, env) {
+async function geocodeText(rawQ, env) {
+  // Pasted addresses often carry a postal code / fullwidth digits /
+  // kanji banchi that ABR cannot match; normalize before both ABR
+  // and Nominatim (see normalizeAddressInput in abr.js).
+  const q = normalizeAddressInput(rawQ);
   try {
     const res = await abrGeocode(new URLSearchParams({ address: q }), env);
     if (res.ok) {
