@@ -4,6 +4,7 @@ import { decodeDensoMapcode, densoMapcode, densoMapcodeCompact } from "./mapcode
 import { MAPCODE_GRID_HTML } from "./mapcode-grid.js";
 import { fetchLeftApproachVias } from "./left-approach.js";
 import { abrGeocode, abrReverse, normalizeAddressInput } from "./abr.js";
+import { rubyLookup } from "./ruby.js";
 import { lookupJusho } from "./jusho.js";
 import { lookupChiban } from "./chiban.js";
 import { resolveGoogleMapsUrl } from "./gmaps-url.js";
@@ -102,6 +103,12 @@ export default {
 
       if (url.pathname === "/api/abr-reverse" && request.method === "GET") {
         return abrReverse(url.searchParams, env);
+      }
+
+      // Place-name ruby (furigana) from ABR town master kana, via the
+      // VM102 ruby-lookup service. See src/ruby.js.
+      if (url.pathname === "/api/ruby" && request.method === "GET") {
+        return rubyLookup(url.searchParams, env);
       }
 
       // Google Maps share/short URL resolution for the grid search box:
